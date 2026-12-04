@@ -34,13 +34,18 @@ To read a file, an attacker must defeat every algorithm in a layer. The exact fo
 
 ## What it survives
 
-These figures come from a model of the design. Testing them against the real code is part
-of phase 2.
+The "break it" lab tests this. It encrypts a file with the real library, gives an attacker
+everything the broken algorithms were protecting, and checks whether they can read the file
+or change it unnoticed.
 
 | Algorithms broken | Cases survived |
 |---|---|
 | Any one | 7 of 7 |
 | Any two | 18 of 21 |
+
+```bash
+cargo run --release --bin ropework-lab -- README.md
+```
 
 The three fatal pairs are AES-256 with ChaCha20, SHA-2 with SHA-3, and RSA with SHA-3.
 
@@ -58,11 +63,35 @@ cd Ropework
 cargo test --release
 ```
 
-Then encrypt a file in memory, open it again, and watch a tampered copy get rejected:
+Install the `ropework` command:
 
 ```bash
-cargo run --release --example roundtrip -- README.md
+cargo install --locked --path crates/ropework-cli
 ```
+
+## Encrypt a file
+
+```bash
+ropework keygen --out ben
+ropework encrypt report.pdf --to ben.pub
+ropework decrypt report.pdf.rope --key ben.key --out opened.pdf
+```
+
+`keygen` asks for a passphrase and creates two files. Share `ben.pub` and keep `ben.key`
+private. Before encrypting to someone's key, run `ropework fingerprint ben.pub` and compare
+the result with them in person or by phone.
+
+## Speed
+
+Measured with a 1 GiB file on one Apple M4 core:
+
+| | Speed |
+|---|---|
+| Encrypt | 497 MB/s |
+| Decrypt | 470 MB/s |
+
+The design estimated 535 MB/s. The command used about 3 MB of memory for the same file size.
+To measure your own computer, run `cargo run --release --example speed`.
 
 ## Use it in Rust
 
@@ -79,6 +108,9 @@ let opened = decrypt(&ben, &locked)?;
 - 1,000 random files are encrypted and opened again.
 - Every byte of an encrypted file is changed in turn, and every change must be rejected.
 - Blocks are removed, swapped, repeated and mixed between files.
+- Thousands of randomly damaged files and keys are tried. No damaged file may open, and
+  none may cause a crash.
+- The lab's results are checked against the design's predictions on every push.
 - ML-KEM and HQC are checked against official test data.
 - [A second version in Python](tools/check_spec.py), written from the spec, must produce
   the same output as the Rust code.
@@ -89,6 +121,8 @@ let opened = decrypt(&ben, &locked)?;
 |---|---|
 | [SPEC.md](SPEC.md) | Exact file format and known limits |
 | [crates/ropework-core](crates/ropework-core) | The encryption library |
+| [crates/ropework-cli](crates/ropework-cli) | The `ropework` command |
+| [crates/ropework-lab](crates/ropework-lab) | The "break it" lab |
 | [tools/check_spec.py](tools/check_spec.py) | Second version of the format, in Python |
 | [docs/design](docs/design) | Full design page. Open `index.html` in a browser |
 | [SECURITY.md](SECURITY.md) | Security status and how to report problems |
@@ -96,7 +130,7 @@ let opened = decrypt(&ben, &locked)?;
 ## Roadmap
 
 - [x] **Phase 1:** specification, core library and tests
-- [ ] **Phase 2:** command-line tool, "break it" lab and benchmarks
+- [x] **Phase 2:** command-line tool, "break it" lab and benchmarks
 - [ ] **Phase 3:** security proof, web demo and public review
 
 ## License
