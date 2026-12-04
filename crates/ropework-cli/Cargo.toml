@@ -1,0 +1,17 @@
+[package]
+name = "ropework-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+ropework-core = { version = "0.2.0", path = "../ropework-core" }
+rpassword = "7.5.5"
+tempfile = "3.27.0"
+zeroize = "1.9.2"
+
+[[bin]]
+name = "ropework"
+path = "src/main.rs"
