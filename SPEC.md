@@ -38,10 +38,32 @@ The public key is 9189 bytes: `pk = pk1 || pk2 || pk3`, where `pk3` is the RSA
 modulus, big-endian, with its top bit set. The public key file is
 `"ROPEWPUB" || 0x00 0x01 || pk`.
 
-The private key file is
+The fingerprint of a public key is `SHA-512(pk)[..16] || SHA3-256(pk)[..16]`, shown as
+16 groups of 4 hexadecimal characters.
+
+The unprotected private key file is
 `"ROPEWSEC" || 0x00 0x01 || ML-KEM seed (64) || HQC seed (32) || RSA key`,
-where the RSA key is PKCS#8 DER and runs to the end of the file. Version 1 does
-not encrypt this file.
+where the RSA key is PKCS#8 DER and runs to the end of the file.
+
+### Passphrase protection
+
+A protected private key file encrypts the whole unprotected file, `K`:
+
+```
+P     = "ROPEWSEC" || 0x00 0x02
+salt  = 32 random bytes
+p1    = Argon2id(passphrase, salt), version 0x13, 256 MiB, 3 passes, 1 lane, 32 bytes
+p2    = HMAC-SHA-512(key = salt, passphrase)[..32]
+p3    = HMAC-SHA3-256(key = salt, passphrase)
+```
+
+Derive `k1` to `k4` as in section 6, with `s = p1 || p2 || p3` and `T = P || salt`. Then
+encrypt and seal `K` as in section 7, as one block with `i = 0` and `last = 1`. `K` is not
+split into blocks.
+
+```
+protected file = P || salt || C_0 || S_0
+```
 
 ## 5. Sharing the key
 
@@ -95,7 +117,8 @@ file = header || C_0 || S_0 || C_1 || S_1 || ...
 4. Compute both halves of each seal and compare all 64 bytes in constant time **before**
    decrypting the block.
 5. Reject an empty last block unless it is block 0.
-6. Release no data until every block has passed.
+6. Release no data until every block has passed. Blocks may be written to a temporary
+   file as they pass. Delete that file if any later block fails.
 
 Every rejection must return the same error.
 
@@ -108,3 +131,4 @@ Every rejection must return the same error.
 - Anyone can encrypt to a public key. Version 1 does not prove who sent a file.
 - Someone who later steals the private key can open older files.
 - File size is not hidden.
+- A protected private key is only as strong as its passphrase.
