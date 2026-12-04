@@ -1,0 +1,19 @@
+[package]
+name = "ropework-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aes = "0.9.4"
+aws-lc-rs = "1.19.0"
+chacha20 = "0.10.2"
+clap = { version = "4.6.10", features = ["derive"] }
+ctr = "0.10.1"
+hmac = "0.13.0"
+hqc-kem = "=0.1.0-rc.0"
+ml-kem = "0.3.4"
+ropework-core = { version = "0.2.0", path = "../ropework-core" }
+sha2 = "0.11.3"
+sha3 = "0.12.0"
