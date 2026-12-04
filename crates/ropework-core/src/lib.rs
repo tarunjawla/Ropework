@@ -19,8 +19,9 @@ mod file;
 mod kdf;
 mod kem;
 mod keys;
+mod passphrase;
 
-pub use file::{decrypt, encrypt};
+pub use file::{decrypt, decrypt_stream, encrypt, encrypt_stream};
 pub use keys::{PublicKey, SecretKey};
 
 /// Format name and version. Starts every file and is mixed into every key.
@@ -35,6 +36,10 @@ pub enum Error {
     InvalidKey,
     /// The file could not be opened. Deliberately gives no further detail.
     DecryptionFailed,
+    /// The passphrase is wrong, or the private key file is damaged.
+    WrongPassphrase,
+    /// Reading or writing data failed.
+    Io(std::io::ErrorKind),
 }
 
 impl std::fmt::Display for Error {
@@ -45,8 +50,16 @@ impl std::fmt::Display for Error {
             Error::DecryptionFailed => {
                 "the file is damaged, altered, or locked for a different key"
             }
+            Error::WrongPassphrase => "wrong passphrase, or the private key file is damaged",
+            Error::Io(kind) => return write!(f, "could not read or write data: {kind}"),
         })
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::Io(error.kind())
+    }
+}
