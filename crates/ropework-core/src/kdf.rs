@@ -32,7 +32,7 @@ pub(crate) fn hmac_sha3(key: &[u8], parts: &[&[u8]]) -> Secret {
 /// `transcript` is `PREFIX || pk || c1 || c2 || c3`, given in pieces.
 pub(crate) fn derive(secrets: [&Secret; 3], transcript: &[&[u8]]) -> Keys {
     let mut shared = Zeroizing::new([0; 96]);
-    for (slot, secret) in shared.chunks_exact_mut(32).zip(secrets) {
+    for (slot, secret) in shared.as_chunks_mut::<32>().0.iter_mut().zip(secrets) {
         slot.copy_from_slice(secret.as_slice());
     }
     let key = |label: u8| {

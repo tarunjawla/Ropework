@@ -16,7 +16,7 @@ has more than one strand, so cutting one doesn't break it.
 ```mermaid
 flowchart TD
     PK["Recipient's public key"] --> A["ML-KEM-1024"] & B["HQC-5"] & C["RSA-3072"]
-    A & B & C -->|3 secrets| D["Mix with SHA-2 and SHA-3"]
+    A & B & C -->|1 secret| D["Mix with SHA-2 and SHA-3"]
     D -->|2 keys| E["Encrypt with AES-256 and ChaCha20"]
     D -->|2 keys| F["Seal with SHA-2 and SHA-3"]
     M["Your file"] --> E
