@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 use std::thread;
 
-use ropework_core::{Error, PublicKey, SecretKey, decrypt, encrypt};
+use ropework_core::{Error, PublicKey, SecretKey, decrypt, encrypt, encrypt_stream};
 
 const HEADER: usize = 16383;
 const BLOCK: usize = 65536;
@@ -136,4 +136,58 @@ fn damaged_keys_are_rejected() {
         ));
     }
     assert!(PublicKey::from_bytes(&private).is_err());
+}
+
+/// Hands out data a few bytes at a time, like a slow network connection.
+struct Slow<'a>(&'a [u8]);
+
+impl std::io::Read for Slow<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let len = buffer.len().min(self.0.len()).min(1000);
+        buffer[..len].copy_from_slice(&self.0[..len]);
+        self.0 = &self.0[len..];
+        Ok(len)
+    }
+}
+
+#[test]
+fn slow_input_gives_the_same_result() {
+    let data = random_data(2 * BLOCK);
+    let mut file = Vec::new();
+    encrypt_stream(&BEN.public_key(), Slow(&data), &mut file).unwrap();
+    assert_eq!(file.len(), HEADER + 2 * SEALED);
+    assert_eq!(*decrypt(&BEN, &file).unwrap(), data);
+}
+
+#[test]
+fn passphrase_protects_the_private_key() {
+    let saved = BEN.to_protected_bytes("correct horse").unwrap();
+    assert!(SecretKey::is_protected(&saved));
+    assert!(!SecretKey::is_protected(&BEN.to_bytes().unwrap()));
+
+    let loaded = SecretKey::from_protected_bytes(&saved, "correct horse").unwrap();
+    assert_eq!(loaded.public_key(), BEN.public_key());
+
+    let wrong = SecretKey::from_protected_bytes(&saved, "wrong horse");
+    assert_eq!(wrong.unwrap_err(), Error::WrongPassphrase);
+    let mut damaged = saved.clone();
+    damaged[60] ^= 1;
+    let damaged = SecretKey::from_protected_bytes(&damaged, "correct horse");
+    assert_eq!(damaged.unwrap_err(), Error::WrongPassphrase);
+    // A protected key can't be read as an unprotected one.
+    assert_eq!(
+        SecretKey::from_bytes(&saved).unwrap_err(),
+        Error::InvalidKey
+    );
+}
+
+#[test]
+fn fingerprints_tell_keys_apart() {
+    let fingerprint = BEN.public_key().fingerprint();
+    assert_eq!(fingerprint.len(), 79);
+    assert_eq!(fingerprint, BEN.public_key().fingerprint());
+    assert_ne!(
+        fingerprint,
+        SecretKey::generate().unwrap().public_key().fingerprint()
+    );
 }
