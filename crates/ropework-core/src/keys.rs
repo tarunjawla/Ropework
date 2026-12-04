@@ -1,9 +1,11 @@
 //! Public and private keys (SPEC section 4).
 
+use sha2::{Digest, Sha512};
+use sha3::Sha3_256;
 use zeroize::Zeroizing;
 
-use crate::Error;
 use crate::kem::{Hqc, Kem, MlKem, Rsa};
+use crate::{Error, passphrase};
 
 const PUBLIC_PREFIX: &[u8; 10] = b"ROPEWPUB\x00\x01";
 const SECRET_PREFIX: &[u8; 10] = b"ROPEWSEC\x00\x01";
@@ -32,6 +34,18 @@ impl PublicKey {
         Hqc::encapsulate(hqc)?;
         Rsa::encapsulate(rsa)?;
         Ok(key)
+    }
+
+    /// A short code for checking, over a call for example, that a key is really someone's.
+    ///
+    /// Half comes from SHA-2 and half from SHA-3, so faking a match means beating both.
+    pub fn fingerprint(&self) -> String {
+        let (sha2, sha3) = (Sha512::digest(&self.0), Sha3_256::digest(&self.0));
+        let bytes = [&sha2[..16], &sha3[..16]].concat();
+        let groups = bytes
+            .chunks(2)
+            .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]));
+        groups.collect::<Vec<_>>().join(" ")
     }
 
     pub(crate) fn parts(&self) -> (&[u8], &[u8], &[u8]) {
@@ -73,6 +87,21 @@ impl SecretKey {
     /// The matching public key.
     pub fn public_key(&self) -> PublicKey {
         self.public.clone()
+    }
+
+    /// Encode the key for saving, locked with a passphrase.
+    pub fn to_protected_bytes(&self, passphrase: &str) -> Result<Vec<u8>, Error> {
+        passphrase::lock_key(passphrase, &self.to_bytes()?)
+    }
+
+    /// Read a key written by [`SecretKey::to_protected_bytes`].
+    pub fn from_protected_bytes(bytes: &[u8], passphrase: &str) -> Result<Self, Error> {
+        Self::from_bytes(&passphrase::open_key(passphrase, bytes)?)
+    }
+
+    /// Whether these bytes need a passphrase to open.
+    pub fn is_protected(bytes: &[u8]) -> bool {
+        bytes.starts_with(passphrase::PREFIX)
     }
 
     /// Encode the key for saving. **The result is not encrypted.**
