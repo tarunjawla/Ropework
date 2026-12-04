@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ropework encryption design</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+/* VOICE a technical document, calm below a bold opening
+   IDEA a rigging manual: every layer is a rope, every algorithm a strand
+   PICTURE four joined ropes the reader can cut, strand by strand
+   COLOUR signal-flag yellow, blue and red on white; TYPE Archivo wide + Archivo
+   LAYOUT title, ropes across the full width, switches; then full-width sections */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#12120f);--ink:light-dark(#15150f,#f2f0e6);--soft:light-dark(#55554a,#b9b7aa);--rule:light-dark(#d8d7cd,#3b3b33);--flag:light-dark(#ffd02e,#332a02);--panel:light-dark(#fff,#1b1a10);--red:light-dark(#d3202f,#ff6259);--blue:light-dark(#1647a8,#86adff);--pale:light-dark(#fff,#f2f0e6);--dead:light-dark(#b08f1c,#6d6030);--edge:light-dark(#15150f,#17130a);--deep:light-dark(#123a8c,#0c2355)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(32px,4.5vw,64px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+h1,h2{font-stretch:118%;font-weight:800;letter-spacing:-.02em;line-height:1.07;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,52px);max-width:19em}
+h2{font-size:clamp(25px,3vw,34px);margin-bottom:14px}
+h3{font-size:18px;line-height:1.3;margin:0 0 6px}
+p{margin:0 0 14px;max-width:68ch}
+a{color:var(--blue);text-underline-offset:3px}
+.hero{background:var(--flag)}
+.hero p{margin:12px 0 0;font-size:17px}
+.ropes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:24px 0 18px}
+.ropes h3{text-align:center;margin:0}
+.rope{display:block;width:100%;height:118px;overflow:visible}
+.ropes ul{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.6;text-align:center}
+.ropes .off{text-decoration:line-through;opacity:.72}
+#verdict{font-size:20px;font-weight:700;line-height:1.35;min-height:2.7em;margin:0 0 12px;max-width:none}
+#verdict span{display:block;font-size:15px;font-weight:400}
+.sw{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:600 15px/1 Archivo,system-ui,sans-serif;min-height:44px;padding:0 15px;border:2px solid var(--ink);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);text-decoration:line-through}
+button:hover{box-shadow:inset 0 0 0 1px var(--ink)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#fix{border-color:transparent;background:none;text-decoration:underline}
+nav{background:var(--bg);border-bottom:1px solid var(--rule);z-index:2}
+nav div{display:flex;gap:24px;padding:0 max(5vw,16px);overflow-x:auto}
+nav a{flex:none;padding:13px 0;color:var(--ink);font-weight:600;font-size:15px;text-decoration:none}
+nav a:hover{text-decoration:underline}
+@media(min-width:900px){nav{position:sticky;top:0}}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px}
+.line{border-top:1px solid var(--rule)}
+.flow{list-style:none;margin:24px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:34px}
+.flow li{position:relative;border:2px solid var(--ink);border-radius:6px;padding:14px;font-size:14.5px;line-height:1.45}
+.flow li:not(:last-child)::after{content:"";position:absolute;left:calc(100% + 7px);top:50%;width:17px;height:17px;background:var(--red);clip-path:polygon(0 36%,48% 36%,48% 0,100% 50%,48% 100%,48% 64%,0 64%)}
+.flow h3{font-size:16px}
+.flow b{display:block;margin-top:8px;color:var(--blue)}
+.steps{margin:0;padding:0;list-style:none;counter-reset:s}
+.steps li{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:16px;padding:13px 0;border-top:1px solid var(--rule)}
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.45}
+th,td{text-align:start;vertical-align:top;padding:10px 16px 10px 0;border-bottom:1px solid var(--rule)}
+thead th{border-bottom:2px solid var(--ink)}
+.n{text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+.math{background:var(--deep);color:#fff}
+.math a{color:#ffd02e}
+.math .two>div{border-top:1px solid #ffffff55;padding-top:16px}
+.eq{overflow-x:auto;padding:6px 0 12px;font-size:18px}
+.eq math{display:block;width:max-content;margin:5px 0;text-align:start}
+.bars{display:grid;gap:9px;margin:12px 0 22px}
+.bar{display:grid;grid-template-columns:13em minmax(0,1fr) 4.6em;gap:12px;align-items:center;font-size:15px;line-height:1.3}
+.bar i{display:block;height:22px;background:#9db7ec;min-width:3px}
+.bar.us i{background:#ffd02e}
+.size .bar i{background:var(--blue)}
+.bar b{text-align:end;white-space:nowrap}
+.note{font-size:14.5px;color:var(--soft)}
+.math .note{color:#d5e0f8}
+ul.plain{margin:0;padding-left:1.15em}
+ul.plain li{margin-bottom:8px}
+pre{margin:0;padding:16px;overflow-x:auto;border:1px solid var(--rule);border-radius:6px;font:14px/1.6 ui-monospace,Menlo,monospace}
+[hidden]{display:none!important}
+.pages{background:var(--flag);padding:14px max(5vw,16px) 0}
+.pages div{display:flex;gap:26px;max-width:1160px;margin:auto}
+.pages a{color:var(--ink);font-weight:700;font-size:17px;text-decoration:none;min-height:44px;display:flex;align-items:center;border-bottom:4px solid transparent}
+.pages a[aria-current]{border-color:var(--ink)}
+#phases{grid-template-columns:3fr 4fr 3fr;margin-bottom:0}
+#phases h3 span{display:block;font-weight:400;font-size:15px}
+.ph{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:20px 56px}
+.ph ol{margin:0;padding-left:1.3em}
+.ph li{margin-bottom:11px;padding-left:4px}
+.done{border:2px solid var(--ink);border-radius:6px;padding:14px 16px;margin-top:18px}
+.done p{margin:0}
+@media(max-width:700px){.ph{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:980px){.flow{grid-template-columns:minmax(0,1fr);gap:30px}.flow li:not(:last-child)::after{left:calc(50% - 8px);top:calc(100% + 6px);transform:rotate(90deg)}.flow b{margin-top:4px}}
+@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}.ropes{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0}.rope{height:92px}.bar{grid-template-columns:minmax(0,1fr) 4.6em}.bar span{grid-column:1/-1;margin-bottom:-6px}.steps li{grid-template-columns:minmax(0,1fr);gap:2px}}
+@media(max-width:600px){#phases{grid-template-columns:minmax(0,1fr)}table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.eq{font-size:16px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+
+<div class="pages"><div role="navigation" aria-label="Pages"><a href="#design" aria-current="page">Design</a><a href="#build-plan">Build plan</a></div></div>
+<div id="design">
+<header class="band hero"><div class="in">
+<h1>Ropework: encryption that holds when an algorithm breaks</h1>
+<p>Most encryption fails if one key algorithm fails. Ropework is a file encryption design with a backup in every layer, like a rope that holds when a strand is cut. The core library works, but it isn’t proven or audited.</p>
+<div class="ropes" id="ropes">
+<div><h3>Share the key</h3><svg class="rope" aria-hidden="true"></svg><ul><li>ML-KEM</li><li>HQC</li><li>RSA</li></ul></div>
+<div><h3>Derive keys</h3><svg class="rope" aria-hidden="true"></svg><ul><li>SHA-2</li><li>SHA-3</li></ul></div>
+<div><h3>Encrypt data</h3><svg class="rope" aria-hidden="true"></svg><ul><li>AES-256</li><li>ChaCha20</li></ul></div>
+<div><h3>Detect tampering</h3><svg class="rope" aria-hidden="true"></svg><ul><li>SHA-2</li><li>SHA-3</li></ul></div>
+</div>
+<p id="verdict" aria-live="polite">ML-KEM is broken. The file is still protected.</p>
+<div class="sw" id="sw"><span>Break an algorithm:</span></div>
+</div></header>
+
+<nav aria-label="Sections"><div><a href="#idea">Idea</a><a href="#how">How it works</a><a href="#algorithms">Algorithms</a><a href="#math">Math</a><a href="#cost">Cost</a><a href="#limits">Limits</a><a href="#stack">Tech stack</a><a href="#sources">Sources</a></div></nav>
+
+<section class="band" id="idea"><div class="in"><h2>One broken algorithm shouldn’t expose your files</h2><div class="two">
+<div><h3>The problem</h3><p>Encrypted files can be copied today and opened years later, once someone finds a weakness. A quantum computer would break RSA. Newer algorithms such as ML-KEM resist that, but they have had fewer years of testing.</p>
+<p>In 2026, researchers made significant progress against Classic McEliece, a respected code-based design from the 1970s, and a recent advisory now recommends against it for new projects. No one can be sure which algorithm is next.</p></div>
+<div><h3>The theory</h3><p>Use algorithms built on different math, and join them so an attacker must defeat all of them in a layer. One surprise discovery then isn’t enough.</p>
+<p>Ropework doesn’t invent new encryption math. Its contribution is the construction: how well-studied parts are joined so that no single algorithm failure exposes the file.</p></div>
+</div></div></section>
+
+<section class="band line" id="how"><div class="in"><h2>Three secrets become four keys, which lock the file twice</h2>
+<ol class="flow">
+<li><h3>Make three secrets</h3>ML-KEM, HQC and RSA each deliver one secret to the recipient.<b>Passes on: 3 secrets</b></li>
+<li><h3>Mix them</h3>SHA-2 and SHA-3 each process all three. Their outputs are combined.<b>Passes on: 4 keys</b></li>
+<li><h3>Encrypt twice</h3>AES-256 and ChaCha20 each scramble the data with their own key.<b>Passes on: scrambled data</b></li>
+<li><h3>Seal it</h3>Two separate seals, one per hash family, reveal any change.<b>Passes on: 2 seals per block</b></li>
+<li><h3>Send one file</h3>The locked secrets, scrambled data and seals travel together.<b>Only the recipient can open it</b></li>
+</ol>
+<h3 style="margin-top:40px">In real life: Ana sends Ben a contract</h3>
+<ol class="steps">
+<li><b>Ben, once</b><span>Creates his keys. He shares the 9.2 KB public key and keeps the private key on his laptop.</span></li>
+<li><b>Ana</b><span>Checks that the public key really is Ben’s, for example by comparing a short fingerprint on a call.</span></li>
+<li><b>Ana</b><span>Encrypts the contract with Ben’s public key. She can send the result by email, cloud storage or USB stick.</span></li>
+<li><b>An attacker</b><span>Copies the encrypted file and waits. Years later ML-KEM is broken, but HQC and RSA still protect the key.</span></li>
+<li><b>Ben</b><span>Opens the file with his private key. Both seals are checked before any data is released, so an altered file is rejected.</span></li>
+</ol>
+</div></section>
+
+<section class="band line" id="algorithms"><div class="in"><h2>Each backup relies on different math</h2>
+<table class="stack"><thead><tr><th>Algorithm</th><th>Job</th><th>What it relies on</th><th>If a large quantum computer arrives</th></tr></thead><tbody>
+<tr><td><b>ML-KEM-1024</b></td><td>Share a secret</td><td>Lattice problems</td><td>Designed to resist it</td></tr>
+<tr><td><b>HQC-256</b></td><td>Share a secret</td><td>Error-correcting codes</td><td>Designed to resist it</td></tr>
+<tr><td><b>RSA-3072</b></td><td>Share a secret</td><td>Factoring large numbers</td><td>Broken</td></tr>
+<tr><td><b>AES-256</b></td><td>Encrypt data</td><td>Substitution and mixing rounds</td><td>Still strong, with a smaller margin</td></tr>
+<tr><td><b>ChaCha20</b></td><td>Encrypt data</td><td>Add, rotate and XOR rounds</td><td>Still strong, with a smaller margin</td></tr>
+<tr><td><b>SHA-2</b></td><td>Derive keys, seal data</td><td>Merkle–Damgård hash design</td><td>Still strong, with a smaller margin</td></tr>
+<tr><td><b>SHA-3</b></td><td>Derive keys, seal data</td><td>Sponge hash design</td><td>Still strong, with a smaller margin</td></tr>
+</tbody></table>
+<p style="margin-top:18px"><b>Where ML-DSA fits:</b> it signs rather than encrypts, so it proves who sent a file. The second version would pair ML-DSA-87 with SLH-DSA and require both signatures, adding about 34 KB.</p>
+</div></section>
+
+<section class="band math" id="math"><div class="in"><h2>The math: an attacker must break a whole layer</h2>
+<p>Notation: <b>‖</b> joins data end to end, <b>⊕</b> is XOR, and <b>[32]</b> keeps the first 32 bytes.</p>
+<div class="two">
+<div><h3>1. Share three secrets</h3><div class="eq">
+<math display="block"><mrow><mo stretchy="false">(</mo><msub><mi>c</mi><mn>1</mn></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>s</mi><mn>1</mn></msub><mo stretchy="false">)</mo><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>ML-KEM.Encaps</mtext><mo stretchy="false">(</mo><msub><mtext>pk</mtext><mn>1</mn></msub><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><mo stretchy="false">(</mo><msub><mi>c</mi><mn>2</mn></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>s</mi><mn>2</mn></msub><mo stretchy="false">)</mo><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>HQC.Encaps</mtext><mo stretchy="false">(</mo><msub><mtext>pk</mtext><mn>2</mn></msub><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><msub><mi>c</mi><mn>3</mn></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>RSA-OAEP</mtext><mo stretchy="false">(</mo><msub><mtext>pk</mtext><mn>3</mn></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>s</mi><mn>3</mn></msub><mo stretchy="false">)</mo></mrow></math></div><p>Each secret <i>s</i> is 32 bytes. For RSA, the sender picks s₃ at random. Each <i>c</i> is a locked copy for the recipient.</p></div>
+<div><h3>2. Derive four keys</h3><div class="eq">
+<math display="block"><mrow><mi>s</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><msub><mi>s</mi><mn>1</mn></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>s</mi><mn>2</mn></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>s</mi><mn>3</mn></msub></mrow></math>
+<math display="block"><mrow><mi>T</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>name</mtext><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><mtext>pk</mtext><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>c</mi><mn>1</mn></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>c</mi><mn>2</mn></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>c</mi><mn>3</mn></msub></mrow></math>
+<math display="block"><mrow><msub><mi>a</mi><mi>j</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>HMAC-SHA-512</mtext><mo stretchy="false">(</mo><mi>s</mi><mo separator="true" lspace="0" rspace=".25em">,</mo><mi>j</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><mi>T</mi><mo stretchy="false">)</mo><mtext>[32]</mtext></mrow></math>
+<math display="block"><mrow><msub><mi>b</mi><mi>j</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>HMAC-SHA3-256</mtext><mo stretchy="false">(</mo><mi>s</mi><mo separator="true" lspace="0" rspace=".25em">,</mo><mi>j</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><mi>T</mi><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><msub><mi>k</mi><mi>j</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><msub><mi>a</mi><mi>j</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">⊕</mo><msub><mi>b</mi><mi>j</mi></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><mi>j</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mn>1</mn><mo stretchy="false">…</mo><mn>4</mn></mrow></math></div><p>Including <i>T</i> ties the keys to this recipient and these locked secrets, so changing any of them changes every key.</p></div>
+<div><h3>3. Encrypt each 64 KiB block</h3><div class="eq">
+<math display="block"><mrow><msub><mi>C</mi><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><msub><mi>M</mi><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">⊕</mo><msub><mtext>AES</mtext><msub><mi>k</mi><mn>1</mn></msub></msub><mo stretchy="false">(</mo><mi>i</mi><mo stretchy="false">)</mo><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">⊕</mo><msub><mtext>ChaCha</mtext><msub><mi>k</mi><mn>2</mn></msub></msub><mo stretchy="false">(</mo><mi>i</mi><mo stretchy="false">)</mo></mrow></math></div><p><i>M</i> is the original block and <i>C</i> the encrypted one. AES runs in counter mode. Every file gets new keys, so the block number <i>i</i> never repeats under the same key.</p></div>
+<div><h3>4. Seal each block</h3><div class="eq">
+<math display="block"><mrow><msub><mi>x</mi><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mi>i</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mtext>last</mtext><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">‖</mo><msub><mi>C</mi><mi>i</mi></msub></mrow></math>
+<math display="block"><mrow><msub><mi>t</mi><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>HMAC-SHA-512</mtext><mo stretchy="false">(</mo><msub><mi>k</mi><mn>3</mn></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>x</mi><mi>i</mi></msub><mo stretchy="false">)</mo><mtext>[32]</mtext></mrow></math>
+<math display="block"><mrow><msub><mi>u</mi><mi>i</mi></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><mtext>HMAC-SHA3-256</mtext><mo stretchy="false">(</mo><msub><mi>k</mi><mn>4</mn></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>x</mi><mi>i</mi></msub><mo stretchy="false">)</mo></mrow></math></div><p>Both seals must match. The number and “last block” marker expose blocks that were reordered, removed or cut off.</p></div>
+</div>
+<div class="two" style="margin-top:24px"><div><h3>The security claim to prove</h3>
+<div class="eq">
+<math display="block"><mrow><mtext>Adv</mtext><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">≲</mo><mtext>min</mtext><mo stretchy="false">(</mo><msub><mi>ε</mi><mtext>ML-KEM</mtext></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>ε</mi><mtext>HQC</mtext></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>ε</mi><mtext>RSA</mtext></msub><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">+</mo><mtext>min</mtext><mo stretchy="false">(</mo><msub><mi>ε</mi><mtext>SHA-2</mtext></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>ε</mi><mtext>SHA-3</mtext></msub><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">+</mo><mtext>min</mtext><mo stretchy="false">(</mo><msub><mi>ε</mi><mtext>AES</mtext></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>ε</mi><mtext>ChaCha</mtext></msub><mo stretchy="false">)</mo></mrow></math>
+<math display="block"><mrow><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">+</mo><mtext>min</mtext><mo stretchy="false">(</mo><msub><mi>ε</mi><mtext>seal 1</mtext></msub><mo separator="true" lspace="0" rspace=".25em">,</mo><msub><mi>ε</mi><mtext>seal 2</mtext></msub><mo stretchy="false">)</mo></mrow></math></div>
+<p>Each <i>ε</i> is an attacker’s chance of beating that part. Taking the minimum means the strongest part in each layer decides. This is a target, with small terms left out. The proof must treat the hashes as ideal and account for shared parts: ML-KEM and HQC use SHA-3 internally, and RSA-OAEP uses SHA-2.</p>
+</div><div><h3>Backups add insurance, not extra bits</h3>
+<div class="eq"><math display="block"><mrow><msup><mn>2</mn><mn>256</mn></msup><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">+</mo><msup><mn>2</mn><mn>256</mn></msup><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">=</mo><msup><mn>2</mn><mn>257</mn></msup></mrow></math></div>
+<p>Breaking two 256-bit ciphers separately takes about twice the work of breaking one. It does not create 512-bit security.</p></div></div>
+<h3 style="margin-top:30px">Chance that a design fails, if each algorithm had a 1% chance of breaking</h3>
+<div class="two"><div><p><b>Today</b></p><div class="bars">
+<div class="bar"><span>ML-KEM + AES</span><i style="width:98.5%"></i><b>3.94%</b></div>
+<div class="bar"><span>Typical modern hybrid</span><i style="width:50.2%"></i><b>2.01%</b></div>
+<div class="bar us"><span>Ropework</span><i style="width:.75%"></i><b>0.03%</b></div></div></div>
+<div><p><b>After quantum computers break RSA</b></p><div class="bars">
+<div class="bar"><span>ML-KEM + AES</span><i style="width:98.5%"></i><b>3.94%</b></div>
+<div class="bar"><span>Typical modern hybrid</span><i style="width:98.5%"></i><b>3.94%</b></div>
+<div class="bar us"><span>Ropework</span><i style="width:25.5%"></i><b>1.02%</b></div></div></div></div>
+<div class="eq"><math display="block"><mrow><msub><mi>P</mi><mtext>today</mtext></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">≈</mo><mn>3</mn><msup><mi>p</mi><mn>2</mn></msup></mrow></math> <math display="block"><mrow><msub><mi>P</mi><mtext>quantum</mtext></msub><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">≈</mo><mi>p</mi><mo stretchy="false" form="infix" lspace=".28em" rspace=".28em">+</mo><mn>2</mn><msup><mi>p</mi><mn>2</mn></msup></mrow></math></div>
+<p class="note">The 1% is made up to compare designs, not a forecast, and it assumes algorithms break independently. The typical hybrid here is X25519 + ML-KEM with SHA-2 and AES-GCM.</p>
+</div></section>
+
+<section class="band" id="cost"><div class="in"><h2>The price is about 16 KB per file and some speed</h2><div class="two">
+<div class="size"><h3>Locked secrets added to every file</h3><div class="bars">
+<div class="bar"><span>HQC-256</span><i style="width:100%"></i><b>14,421 B</b></div>
+<div class="bar"><span>ML-KEM-1024</span><i style="width:10.9%"></i><b>1,568 B</b></div>
+<div class="bar"><span>RSA-3072</span><i style="width:2.7%"></i><b>384 B</b></div></div>
+<p>That’s 16,373 bytes, plus 64 bytes of seals for every 64 KiB block and a few bytes of file labels.</p></div>
+<div><table><thead><tr><th>File size</th><th class="n">Added</th><th class="n">Increase</th></tr></thead><tbody>
+<tr><td>1 MiB</td><td class="n">17 KB</td><td class="n">1.66%</td></tr><tr><td>100 MiB</td><td class="n">119 KB</td><td class="n">0.11%</td></tr><tr><td>1 GiB</td><td class="n">1.06 MB</td><td class="n">0.10%</td></tr></tbody></table>
+<p style="margin-top:16px"><b>Estimated speed: about 535 MB/s.</b> This combines separate OpenSSL speed tests of the four data algorithms on an Apple M4. The finished tool may be slower.</p></div>
+</div></div></section>
+
+<section class="band line" id="limits"><div class="in"><h2>It survives any one algorithm failing, but not everything</h2><div class="two">
+<div><h3>What the model shows</h3><table><thead><tr><th>Algorithms broken</th><th class="n">Cases survived</th></tr></thead><tbody><tr><td>Any one</td><td class="n">7 of 7</td></tr><tr><td>Any two</td><td class="n">18 of 21</td></tr><tr><td>Any three</td><td class="n">19 of 35</td></tr></tbody></table>
+<p style="margin-top:16px">The three fatal pairs are AES-256 with ChaCha20, SHA-2 with SHA-3, and RSA with SHA-3.</p>
+<p><b>Biggest weak spot:</b> once quantum computers break RSA, SHA-3 becomes a single point of failure, because ML-KEM and HQC both use it. Removing that is an open design problem.</p></div>
+<div><h3>What it can’t protect against</h3><ul class="plain">
+<li><b>Stolen keys or hacked devices.</b> Attackers can read files before they’re encrypted or after they’re opened.</li>
+<li><b>Bad random numbers.</b> Every secret depends on the computer’s random number generator.</li>
+<li><b>Coding mistakes.</b> More algorithms mean more code to get right.</li>
+<li><b>A fake public key.</b> Ana must confirm the key belongs to Ben.</li>
+<li><b>Loss of the private key later.</b> Whoever gets it can open older files too.</li></ul>
+<p><b>Don’t protect real sensitive files with it</b> until independent experts have reviewed it.</p></div>
+</div></div></section>
+
+<section class="band line" id="impact"><div class="in"><h2>It’s meant for files that must stay private for decades</h2><div class="two">
+<div><h3>Who it could help</h3><ul class="plain"><li>Medical, legal and research archives</li><li>Long-term encrypted backups</li><li>Journalists and sources exchanging documents</li></ul><p style="margin-top:14px">It’s a poor fit for web browsing or chat, where 16 KB on every connection would be costly.</p></div>
+<div><h3>What already exists</h3><p><a href="https://github.com/conor-deegan/trident">Trident</a> combines three ways to share a key, but doesn’t encrypt files. <a href="https://github.com/maxgfr/pqbox">pqbox</a> combines key-sharing methods, then uses one cipher. <a href="https://github.com/jegly/Tesseract">Tesseract</a> layers several ciphers.</p><p>We found no project that backs up all four layers, though the search wasn’t exhaustive.</p></div>
+</div></div></section>
+
+<section class="band line" id="stack"><div class="in"><h2>The tool would be written in Rust, using existing libraries</h2>
+<p>Rust prevents many memory bugs. Writing the basic algorithms from scratch would add risk without adding security.</p>
+<table class="stack"><thead><tr><th>Part</th><th>Library</th><th>Why</th></tr></thead><tbody>
+<tr><td>ML-KEM</td><td>ml-kem 0.3.4</td><td>Implements the final NIST standard</td></tr>
+<tr><td>HQC</td><td>hqc-kem 0.1.0-rc.0</td><td>Release candidate only. The HQC standard isn’t final, so the format may change</td></tr>
+<tr><td>RSA</td><td>aws-lc-rs 1.19.0</td><td>Provides RSA-OAEP through Amazon’s cryptography library</td></tr>
+<tr><td>Ciphers</td><td>aes 0.9.4, ctr 0.10.1, chacha20 0.10.2</td><td>Process data as a stream</td></tr>
+<tr><td>Hashes and seals</td><td>sha2 0.11.3, sha3 0.12.0, hmac 0.13.0</td><td>Two separate hash families</td></tr>
+<tr><td>Secret handling</td><td>zeroize 1.9.2, subtle 2.6.1, getrandom 0.4.3</td><td>Wipe secrets, compare safely, get random numbers</td></tr>
+<tr><td>Signatures, version 2</td><td>ml-dsa 0.1.2, slh-dsa 0.2.0</td><td>Prove who sent a file</td></tr>
+<tr><td>Command line</td><td>clap 4.6.10</td><td>Commands and help text</td></tr>
+<tr><td>Testing</td><td>proptest 1.12.0, criterion 0.8.2, cargo-fuzz</td><td>Random tests, speed tests, malformed files</td></tr>
+<tr><td>Browser demo</td><td>wasm-bindgen 0.2.130</td><td>Run the real code on a web page</td></tr>
+</tbody></table><p class="note" style="margin-top:12px">Versions checked on 4 December 2026, except cargo-fuzz.</p>
+<h3 style="margin-top:26px">Planned commands</h3>
+<pre>ropework keygen --out ben
+ropework encrypt contract.pdf --to ben.pub
+ropework decrypt contract.pdf.rope --key ben.key
+ropework-lab break --algorithm ml-kem contract.pdf</pre>
+<p style="margin-top:14px">The last command is the “break it” demo. It hands an attacker everything the chosen algorithm was protecting, then shows whether the file can be opened. It stays a separate program so sabotage code can’t end up in the real tool.</p>
+</div></section>
+
+<footer class="band hero" id="sources"><div class="in"><h2>Sources</h2><ul class="plain">
+<li><a href="https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html">BSI: recent developments concerning Classic McEliece</a></li>
+<li><a href="https://eprint.iacr.org/2018/024">KEM Combiners</a>, background on safely joining key-sharing methods</li>
+<li><a href="https://tosc.iacr.org/index.php/ToSC/article/view/8561">Combiners for AEAD</a>, background on joining ciphers</li>
+<li><a href="https://github.com/open-quantum-safe/liboqs/blob/main/docs/algorithms/kem/hqc.md">Open Quantum Safe: HQC sizes</a></li>
+<li><a href="https://therecord.media/cisa-oncd-nsa-cryptography-warnings-quantum-resistance-guidance">The Record: US guidance on moving to post-quantum encryption</a></li></ul>
+<p>Ropework is a working name. Design proposal, 4 December 2026.</p></div></footer>
+</div>
+
+<div id="build-plan" hidden>
+<header class="band hero"><div class="in">
+<h1>Build Ropework in three phases, with something to show after each</h1>
+<p>First make it work, then make it useful, then prove it and publish it. The whole plan takes about 10 weeks at 8 to 10 hours a week. That’s an estimate, and phase 1 will show how realistic it is.</p>
+<div class="ropes" id="phases">
+<div><h3>Phase 1: Make it work<span>Weeks 1 to 3</span></h3><svg class="rope" aria-hidden="true"></svg><ul><li>Specification</li><li>Core library</li><li>Tests</li></ul></div>
+<div><h3>Phase 2: Make it useful<span>Weeks 4 to 7</span></h3><svg class="rope" aria-hidden="true"></svg><ul><li>Command-line tool</li><li>Break-it lab</li><li>Benchmarks</li></ul></div>
+<div><h3>Phase 3: Prove and publish<span>Weeks 8 to 10</span></h3><svg class="rope" aria-hidden="true"></svg><ul><li>Security proof</li><li>Web demo</li><li>Public review</li></ul></div>
+</div></div></header>
+
+<section class="band" id="phase-1"><div class="in"><h2>Phase 1: encrypt a file and open it again</h2><div class="ph">
+<div><p>The goal is a small, correct library that uses all seven algorithms. It doesn’t need to be fast or polished yet.</p><p><b>Release:</b> v0.1.0</p></div>
+<div><ol>
+<li><b>Write the specification.</b> Define the exact file format, key steps and error rules before any encryption code.</li>
+<li><b>Set up the project.</b> Create the Rust workspace, with automatic checks on every change.</li>
+<li><b>Share the key.</b> Put ML-KEM, HQC and RSA behind one common interface, and check them against official test data where available.</li>
+<li><b>Derive the keys.</b> Combine the SHA-2 and SHA-3 outputs into four keys.</li>
+<li><b>Encrypt and seal.</b> Add AES-256, ChaCha20 and both tamper seals.</li>
+<li><b>Try to break it.</b> Change, reorder and cut off encrypted data in automated tests.</li></ol>
+<div class="done"><p><b>Done when:</b> 1,000 random files open correctly, and every altered file is rejected with the same error.</p></div></div>
+</div></div></section>
+
+<section class="band line" id="phase-2"><div class="in"><h2>Phase 2: a real tool, plus the demo people will remember</h2><div class="ph">
+<div><p>The goal is something a newcomer can install and try in a few minutes.</p><p><b>Release:</b> v0.2.0</p></div>
+<div><ol>
+<li><b>Build the commands.</b> Add <code>keygen</code>, <code>encrypt</code> and <code>decrypt</code>, with clear help and errors.</li>
+<li><b>Handle large files.</b> Process them in blocks, and deliver the opened file only after every block passes.</li>
+<li><b>Protect private keys.</b> Lock them with a passphrase, and show a short fingerprint for public keys.</li>
+<li><b>Build the break-it lab.</b> Sabotage each algorithm alone, then all 21 pairs, and try to open the file.</li>
+<li><b>Test with malformed files.</b> Feed the tool random damaged input to find crashes.</li>
+<li><b>Measure speed.</b> Compare it with the 535 MB/s estimate and publish the real result.</li></ol>
+<div class="done"><p><b>Done when:</b> a 1 GiB file works without loading it all into memory, and the lab matches the predicted 7 of 7 and 18 of 21.</p></div></div>
+</div></div></section>
+
+<section class="band line" id="phase-3"><div class="in"><h2>Phase 3: explain why it’s secure, then invite criticism</h2><div class="ph">
+<div><p>The goal is work that others can check for themselves. It stays below version 1.0 because it won’t have had a professional audit.</p><p><b>Release:</b> v0.3.0</p></div>
+<div><ol>
+<li><b>Write the security proof.</b> State every assumption and cover each layer.</li>
+<li><b>Work on the SHA-3 weak spot.</b> Find a fix, or explain clearly why it remains.</li>
+<li><b>Add signatures.</b> Use ML-DSA and SLH-DSA together to prove who sent a file.</li>
+<li><b>Put the lab on a web page.</b> Let people break algorithms in their browser, using the real code.</li>
+<li><b>Publish it.</b> Release the code, installable downloads and a write-up.</li>
+<li><b>Ask for review.</b> Share it with cryptography communities, then answer and fix what they find.</li></ol>
+<div class="done"><p><b>Done when:</b> a stranger can install it, run the demo, read the proof and report a problem without any help.</p></div></div>
+</div></div></section>
+
+<section class="band math" id="repo"><div class="in"><h2>Repository name: ropework</h2><div class="two">
+<div><p><b>Description:</b> Experimental file encryption designed to survive any one of its algorithms breaking.</p>
+<p><b>License:</b> MIT or Apache 2.0, the usual choice for Rust projects.</p>
+<p><b>Topics:</b> rust, cryptography, post-quantum, encryption, ml-kem</p>
+<p><b>Safety rule:</b> the lab is a separate program, so sabotage code never ships in the real tool.</p>
+<p class="note">The name was free on Rust’s package site on 4 December 2026. Unrelated GitHub projects also use it.</p></div>
+<div><pre>ropework/
+├── README.md         what it is, how to try it
+├── SPEC.md           exact file format
+├── SECURITY.md       limits, how to report bugs
+├── Cargo.toml        Rust workspace
+├── crates/
+│   ├── ropework-core/   encryption library
+│   ├── ropework-cli/    the ropework command
+│   └── ropework-lab/    the break-it demo
+├── docs/proof.md     security proof
+├── fuzz/             damaged-file tests
+├── web/              browser demo
+└── .github/          automatic checks</pre></div>
+</div></div></section>
+
+<section class="band" id="risks"><div class="in"><h2>Three things could slow this down</h2>
+<table class="stack"><thead><tr><th>Risk</th><th>Plan</th></tr></thead><tbody>
+<tr><td><b>The HQC standard changes</b></td><td>Lock the library version and put a version number in every file</td></tr>
+<tr><td><b>The SHA-3 weak spot can’t be fixed</b></td><td>Publish it as a known limit. The design still survives any one algorithm failing today</td></tr>
+<tr><td><b>The project grows too large</b></td><td>Cut signatures first, then the web demo. Keep the specification, tests and lab</td></tr>
+</tbody></table></div></section>
+</div>
+
+<script>
+{
+const A=['ML-KEM','HQC','RSA','AES-256','ChaCha20','SHA-2','SHA-3'],broken=new Set(['ML-KEM']);
+const uses={'ML-KEM':'SHA-3','HQC':'SHA-3','RSA':'SHA-2'};
+const down=a=>broken.has(a)||broken.has(uses[a]);
+const cells=[...document.querySelectorAll('#ropes>div')],sw=document.getElementById('sw'),verdict=document.getElementById('verdict');
+const names=c=>[...c.querySelectorAll('li')].map(l=>l.textContent);
+const cols=['var(--blue)','var(--red)','var(--pale)'];
+const draw=c=>{
+  const s=c.querySelector('svg'),W=s.clientWidth,H=s.clientHeight,n=names(c),N=n.length,cy=H/2,amp=N>2?H*.15:H*.12,w=N>2?H*.17:H*.2,per=H*.95,dx=per/14,parts=[];
+  if(!W)return;
+  const y=(x,k)=>cy+amp*Math.sin(6.2832*(x/per+k/N));
+  n.forEach((a,k)=>{const off=down(a),col=off?'var(--dead)':cols[k],g0=W*.27,g1=W*.73;
+    for(let x=0;x<W-.5;x+=dx){const e=Math.min(x+dx,W);if(off&&e>g0&&x<g1)continue;
+      const m=(x+e)/2,d=p=>`M${x-p} ${y(x-p,k)}Q${m} ${2*y(m,k)-(y(x-p,k)+y(e+p,k))/2} ${e+p} ${y(e+p,k)}`;
+      parts.push([Math.cos(6.2832*(m/per+k/N)),`<path d="${d(0)}" stroke="var(--edge)" stroke-width="${w+4}"/><path d="${d(1.2)}" stroke="${col}" stroke-width="${w}"/>`])}
+    if(off)for(const [x,q] of [[g0-dx*.6,1],[g1+dx*.6,-1]])for(let f=-2;f<3;f++)parts.push([2,`<path d="M${x} ${y(x,k)+f*w*.18}q${q*8} ${f*2} ${q*15} ${f*5}" stroke="var(--ink)" stroke-width="2"/>`])});
+  parts.sort((a,b)=>a[0]-b[0]);
+  const ring=x=>`<ellipse cx="${x}" cy="${cy}" rx="10" ry="${H*.31}" stroke="var(--ink)" stroke-width="6"/>`;
+  s.innerHTML=`<g fill="none">${parts.map(p=>p[1]).join('')}${ring(0)}${ring(W)}</g>`};
+const list=a=>a.length<2?a[0]:a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+const render=()=>{
+  const lost=[];
+  for(const c of cells){for(const l of c.querySelectorAll('li'))l.className=down(l.textContent)?'off':'';if(names(c).every(down))lost.push(c.querySelector('h3').textContent.toLowerCase());draw(c)}
+  for(const b of sw.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed',broken.has(b.textContent));
+  const b=A.filter(a=>broken.has(a)),also=A.filter(a=>down(a)&&!broken.has(a));
+  verdict.textContent=!b.length?'Every algorithm is working. The file is protected.':`${list(b)} ${b.length>1?'are':'is'} broken. ${lost.length?'The file is no longer protected.':'The file is still protected.'}`;
+  const x=document.createElement('span');
+  x.textContent=[also.length?`${list(also)} ${also.length>1?'fail':'fails'} too, because ${also.length>1?'they rely':'it relies'} on a broken hash.`:'',lost.length?`Every strand is cut in: ${lost.join(', ')}.`:''].join(' ').trim();
+  verdict.append(x)};
+for(const a of A){const b=document.createElement('button');b.type='button';b.textContent=a;b.setAttribute('aria-pressed','false');b.onclick=()=>{broken.has(a)?broken.delete(a):broken.add(a);render()};sw.append(b)}
+const fix=document.createElement('button');fix.type='button';fix.id='fix';fix.textContent='Repair all';fix.onclick=()=>{broken.clear();render()};sw.append(fix);
+const ro=new ResizeObserver(()=>cells.forEach(draw));ro.observe(document.getElementById('ropes'));
+const phases=document.getElementById('phases'),po=new ResizeObserver(()=>[...phases.children].forEach(draw));po.observe(phases);
+render();
+const design=document.getElementById('design'),build=document.getElementById('build-plan');
+const show=first=>{
+  const el=document.getElementById(location.hash.slice(1)),onBuild=!!el&&build.contains(el),top=!el||el===design||el===build;
+  design.hidden=onBuild;build.hidden=!onBuild;
+  for(const a of document.querySelectorAll('.pages a'))a.hash===(onBuild?'#build-plan':'#design')?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');
+  if(top){if(!first||el)window.scrollTo(0,0)}else el.scrollIntoView()};
+addEventListener('hashchange',()=>show(false));show(true);
+}
+</script></body></html>
