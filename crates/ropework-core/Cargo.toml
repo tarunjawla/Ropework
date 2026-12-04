@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 aes = "0.9.4"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 aws-lc-rs = "1.19.0"
 chacha20 = "0.10.2"
 ctr = "0.10.1"
