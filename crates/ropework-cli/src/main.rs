@@ -19,7 +19,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 ///
 /// Not proven and not audited. Don't protect real sensitive files with it.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "ropework", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -42,6 +42,9 @@ enum Command {
         /// The recipient's public key file
         #[arg(long, value_name = "KEY.pub")]
         to: PathBuf,
+        /// Your private key file, to sign the file so the recipient can check it's from you
+        #[arg(long, value_name = "KEY.key")]
+        from: Option<PathBuf>,
         /// Where to save the result [default: FILE.rope]
         #[arg(long)]
         out: Option<PathBuf>,
@@ -52,6 +55,9 @@ enum Command {
         /// Your private key file
         #[arg(long, value_name = "KEY.key")]
         key: PathBuf,
+        /// The sender's public key file. Opens the file only if they signed it
+        #[arg(long, value_name = "KEY.pub")]
+        from: Option<PathBuf>,
         /// Where to save the result [default: FILE without .rope]
         #[arg(long)]
         out: Option<PathBuf>,
@@ -76,28 +82,48 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Keygen { out, no_passphrase } => keygen(&out, no_passphrase),
-        Command::Encrypt { file, to, out } => {
+        Command::Encrypt {
+            file,
+            to,
+            from,
+            out,
+        } => {
             let recipient = read_public_key(&to)?;
             let out = out.unwrap_or_else(|| with_suffix(&file, ".rope"));
             let input = open(&file)?;
+            // Checked early, so nobody types a passphrase for nothing.
+            refuse_to_replace(&out)?;
+            let sender = from.as_deref().map(read_secret_key).transpose()?;
             save(&out, |output| {
-                Ok(encrypt_stream(&recipient, input, output)?)
+                Ok(encrypt_stream(&recipient, sender.as_ref(), input, output)?)
             })?;
             println!("Encrypted: {}", out.display());
             Ok(())
         }
-        Command::Decrypt { file, key, out } => {
+        Command::Decrypt {
+            file,
+            key,
+            from,
+            out,
+        } => {
             let out = match out {
                 Some(out) => out,
                 None if file.extension().is_some_and(|e| e == "rope") => file.with_extension(""),
                 None => return Err("choose where to save the result with --out".into()),
             };
             let input = open(&file)?;
-            // Checked early, so nobody types a passphrase for nothing.
             refuse_to_replace(&out)?;
+            let sender = from.as_deref().map(read_public_key).transpose()?;
             let key = read_secret_key(&key)?;
-            save(&out, |output| Ok(decrypt_stream(&key, input, output)?))?;
+            let signed = save(&out, |output| {
+                Ok(decrypt_stream(&key, sender.as_ref(), input, output)?)
+            })?;
             println!("Decrypted: {}", out.display());
+            match from {
+                Some(from) => println!("Signed by the owner of {}", from.display()),
+                None if signed => println!("Sender not checked. To check, add --from KEY.pub"),
+                None => println!("Not signed, so anyone could have sent it"),
+            }
             Ok(())
         }
         Command::Fingerprint { key } => {
@@ -181,10 +207,10 @@ fn open(path: &Path) -> Result<BufReader<File>> {
 
 /// Write to a temporary file, and give it its real name only if everything worked.
 /// This keeps a damaged or cut-off file from ever appearing as a finished result.
-fn save(
+fn save<T>(
     path: &Path,
-    write: impl FnOnce(&mut BufWriter<&mut NamedTempFile>) -> Result<()>,
-) -> Result<()> {
+    write: impl FnOnce(&mut BufWriter<&mut NamedTempFile>) -> Result<T>,
+) -> Result<T> {
     refuse_to_replace(path)?;
     let folder = path
         .parent()
@@ -193,13 +219,13 @@ fn save(
     // On Unix, only the current user can read the temporary file or the finished one.
     let mut file = NamedTempFile::new_in(folder).map_err(|e| describe(folder, e))?;
     let mut output = BufWriter::new(&mut file);
-    write(&mut output)?;
+    let result = write(&mut output)?;
     output.flush()?;
     drop(output);
     file.as_file().sync_all()?;
     file.persist_noclobber(path)
         .map_err(|e| describe(path, e.error))?;
-    Ok(())
+    Ok(result)
 }
 
 fn refuse_to_replace(path: &Path) -> Result<()> {
