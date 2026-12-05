@@ -1,0 +1,100 @@
+//! Proves who sent a file, with two signatures (SPEC section 8).
+//!
+//! ML-DSA uses SHA-3 inside, and this version of SLH-DSA uses SHA-2. Both must match, so
+//! breaking one signature or one hash family isn't enough.
+
+use getrandom::SysRng;
+use ml_dsa::{MlDsa87, Signature as MlDsaSignature, SigningKey as MlDsaKey, VerifyingKey};
+use rand_core::UnwrapErr;
+use sha2::{Digest, Sha512};
+use sha3::Sha3_512;
+use slh_dsa::signature::{Keypair, Signer, Verifier};
+use slh_dsa::{Sha2_256s, Signature as SlhDsaSignature};
+use zeroize::Zeroizing;
+
+use crate::Error;
+use crate::kem::random;
+
+const LABEL: &[u8; 32] = b"Ropework format 3 file signature";
+const ML_DSA_PUBLIC: usize = 2592;
+const ML_DSA_SIGNATURE: usize = 4627;
+pub(crate) const PUBLIC_LEN: usize = ML_DSA_PUBLIC + 64;
+pub(crate) const SECRET_LEN: usize = 32 + 128;
+pub(crate) const SIGNATURE: usize = ML_DSA_SIGNATURE + 29792;
+
+/// What gets signed: a short summary of the message, made with both hash families.
+pub(crate) struct Summary(Sha512, Sha3_512);
+
+impl Summary {
+    pub fn new(parts: &[&[u8]]) -> Self {
+        let mut summary = Self(Sha512::new(), Sha3_512::new());
+        parts.iter().for_each(|part| summary.update(part));
+        summary
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+        self.1.update(data);
+    }
+
+    fn finish(self) -> Vec<u8> {
+        [LABEL.as_slice(), &self.0.finalize(), &self.1.finalize()].concat()
+    }
+}
+
+pub(crate) struct SignKey {
+    ml_dsa: MlDsaKey<MlDsa87>,
+    slh_dsa: slh_dsa::SigningKey<Sha2_256s>,
+}
+
+impl SignKey {
+    pub fn generate() -> Result<Self, Error> {
+        Ok(Self {
+            ml_dsa: MlDsaKey::from_seed(&(*random()?).into()),
+            slh_dsa: slh_dsa::SigningKey::new(&mut UnwrapErr(SysRng)),
+        })
+    }
+
+    pub fn from_secret(bytes: &[u8]) -> Result<Self, Error> {
+        let (seed, slh_dsa) = bytes.split_at_checked(32).ok_or(Error::InvalidKey)?;
+        Ok(Self {
+            ml_dsa: MlDsaKey::from_seed(seed.try_into().map_err(|_| Error::InvalidKey)?),
+            slh_dsa: slh_dsa.try_into().map_err(|_| Error::InvalidKey)?,
+        })
+    }
+
+    pub fn secret_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let slh_dsa = Zeroizing::new(self.slh_dsa.to_vec());
+        Zeroizing::new([self.ml_dsa.as_seed().as_slice(), &slh_dsa].concat())
+    }
+
+    pub fn public_bytes(&self) -> Vec<u8> {
+        let ml_dsa = self.ml_dsa.expanded_key().verifying_key().encode();
+        [ml_dsa.as_slice(), &self.slh_dsa.verifying_key().to_bytes()].concat()
+    }
+
+    pub fn sign(&self, summary: Summary) -> Vec<u8> {
+        let message = summary.finish();
+        let ml_dsa: MlDsaSignature<_> = self.ml_dsa.sign(&message);
+        let slh_dsa: SlhDsaSignature<_> = self.slh_dsa.sign(&message);
+        [ml_dsa.encode().as_slice(), &slh_dsa.to_bytes()].concat()
+    }
+}
+
+/// `public` is the signing part of a public key.
+pub(crate) fn verify(public: &[u8], summary: Summary, signature: &[u8]) -> bool {
+    let check = || {
+        let message = summary.finish();
+        let (ml_dsa, slh_dsa) = public.split_at_checked(ML_DSA_PUBLIC)?;
+        let (sig1, sig2) = signature.split_at_checked(ML_DSA_SIGNATURE)?;
+        let ml_dsa = VerifyingKey::<MlDsa87>::decode(ml_dsa.try_into().ok()?);
+        let slh_dsa = slh_dsa::VerifyingKey::<Sha2_256s>::try_from(slh_dsa).ok()?;
+        ml_dsa
+            .verify(&message, &MlDsaSignature::try_from(sig1).ok()?)
+            .ok()?;
+        slh_dsa
+            .verify(&message, &SlhDsaSignature::try_from(sig2).ok()?)
+            .ok()
+    };
+    check().is_some()
+}
