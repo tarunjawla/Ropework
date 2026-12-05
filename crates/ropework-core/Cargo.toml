@@ -8,17 +8,28 @@ rust-version.workspace = true
 [dependencies]
 aes = "0.9.4"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
-aws-lc-rs = "1.19.0"
 chacha20 = "0.10.2"
 ctr = "0.10.1"
-getrandom = "0.4.3"
+getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hmac = "0.13.0"
 hqc-kem = "=0.1.0-rc.0"
+ml-dsa = { version = "0.1.2", features = ["zeroize"] }
 ml-kem = { version = "0.3.4", features = ["zeroize"] }
+rand_core = "0.10"
 sha2 = "0.11.3"
 sha3 = "0.12.0"
+slh-dsa = { version = "0.2.0", features = ["zeroize"] }
+sntrup-kem = "=0.1.0-rc.0"
 subtle = "2.6.1"
 zeroize = "1.9.2"
+
+# The main RSA library can't run in a browser, so the web demo uses another one.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aws-lc-rs = "1.19.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+rsa = "0.10.0"
 
 [dev-dependencies]
 shake = "0.1"
