@@ -2,7 +2,7 @@
 """Second implementation of SPEC.md sections 5 to 7, using Python and OpenSSL.
 
 Builds a file from fixed inputs and prints its SHA-256. The Rust test
-`matches_the_python_version` must produce the same value. The three KEMs are
+`matches_the_python_version` must produce the same value. The four KEMs are
 replaced by fixed bytes here; they have their own official test data.
 """
 import hashlib
@@ -30,19 +30,21 @@ def mac(algorithm, key, data):
     return hmac.new(key, data, algorithm).digest()[:32]
 
 
-PREFIX = b"ROPEWORK\x00\x01"
+PREFIX = b"ROPEWORK\x00\x03"
 BLOCK = 65536
-s = b"\x01" * 32 + b"\x02" * 32 + b"\x03" * 32
-pk = pattern(9189, 1)
-c = pattern(1568, 2) + pattern(14421, 3) + pattern(384, 4)
+s = b"\x01" * 32 + b"\x02" * 32 + b"\x03" * 32 + b"\x04" * 32
+pk = pattern(13912, 1)
+c = pattern(1568, 2) + pattern(14421, 3) + pattern(384, 4) + pattern(1847, 6)
 data = pattern(BLOCK + 1000, 5)
 
-T = PREFIX + pk + c
+header = PREFIX + b"\x00" + c  # 0: not signed
+T = header + pk
+LABEL = b"Ropework format 3 key derivation"
 k1, k2, k3, k4 = (
-    xor(mac("sha512", s, bytes([j]) + T), mac("sha3_256", s, bytes([j]) + T)) for j in (1, 2, 3, 4)
+    xor(mac("sha512", LABEL, bytes([j]) + s + T), mac("sha3_256", LABEL, bytes([j]) + s + T)) for j in (1, 2, 3, 4)
 )
 
-out = PREFIX + c
+out = header
 blocks = [data[i : i + BLOCK] for i in range(0, len(data), BLOCK)] or [b""]
 for i, m in enumerate(blocks):
     number = i.to_bytes(8, "big")
