@@ -3,9 +3,11 @@
 use std::sync::LazyLock;
 use std::thread;
 
-use ropework_core::{Error, PublicKey, SecretKey, decrypt, encrypt, encrypt_stream};
+use ropework_core::{
+    Error, PublicKey, SecretKey, decrypt, decrypt_stream, encrypt, encrypt_stream,
+};
 
-const HEADER: usize = 16383;
+const HEADER: usize = 18231;
 const BLOCK: usize = 65536;
 const SEALED: usize = BLOCK + 64;
 
@@ -154,7 +156,7 @@ impl std::io::Read for Slow<'_> {
 fn slow_input_gives_the_same_result() {
     let data = random_data(2 * BLOCK);
     let mut file = Vec::new();
-    encrypt_stream(&BEN.public_key(), Slow(&data), &mut file).unwrap();
+    encrypt_stream(&BEN.public_key(), None, Slow(&data), &mut file).unwrap();
     assert_eq!(file.len(), HEADER + 2 * SEALED);
     assert_eq!(*decrypt(&BEN, &file).unwrap(), data);
 }
@@ -190,4 +192,45 @@ fn fingerprints_tell_keys_apart() {
         fingerprint,
         SecretKey::generate().unwrap().public_key().fingerprint()
     );
+}
+
+fn signed(recipient: &SecretKey, sender: &SecretKey, data: &[u8]) -> Vec<u8> {
+    let mut file = Vec::new();
+    encrypt_stream(&recipient.public_key(), Some(sender), data, &mut file).unwrap();
+    file
+}
+
+fn open_from(sender: &SecretKey, file: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    decrypt_stream(&BEN, Some(&sender.public_key()), file, &mut out)?;
+    Ok(out)
+}
+
+#[test]
+fn signatures_prove_the_sender() {
+    let (ana, eve) = (
+        SecretKey::generate().unwrap(),
+        SecretKey::generate().unwrap(),
+    );
+    for len in [0, 1, 30_000, BLOCK, 2 * BLOCK + 5] {
+        let data = random_data(len);
+        let file = signed(&BEN, &ana, &data);
+        assert_eq!(open_from(&ana, &file).unwrap(), data);
+        assert_eq!(open_from(&eve, &file), Err(Error::WrongSender));
+        // Opening without checking the sender also works.
+        assert_eq!(*decrypt(&BEN, &file).unwrap(), data);
+    }
+    let unsigned = encrypt(&BEN.public_key(), b"trust me").unwrap();
+    assert_eq!(open_from(&ana, &unsigned), Err(Error::WrongSender));
+}
+
+#[test]
+fn the_signed_marker_cannot_be_changed() {
+    for mut file in [
+        signed(&BEN, &BEN, b"hello"),
+        encrypt(&BEN.public_key(), &random_data(40_000)).unwrap(),
+    ] {
+        file[10] ^= 1;
+        assert!(rejected(&file));
+    }
 }
