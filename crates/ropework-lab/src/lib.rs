@@ -2,7 +2,7 @@
 //!
 //! A referee encrypts a file with the real Ropework library. For each broken algorithm, it
 //! hands the attacker everything that algorithm was protecting. The attacker then tries to
-//! read the file, and to change it without being noticed.
+//! read the file, to change it without being noticed, and to fake who sent a file.
 //!
 //! Nothing here is used by the real `ropework` command.
 #![forbid(unsafe_code)]
@@ -14,15 +14,18 @@ mod referee;
 use clap::ValueEnum;
 pub use referee::{LARGEST, Referee, SMALLEST};
 
-/// The seven algorithms that can be broken.
+/// The ten algorithms that can be broken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Algorithm {
     MlKem,
     Hqc,
     Rsa,
+    Ntru,
     Aes,
     #[value(name = "chacha20")]
     ChaCha20,
+    MlDsa,
+    SlhDsa,
     #[value(name = "sha-2")]
     Sha2,
     #[value(name = "sha-3")]
@@ -30,12 +33,15 @@ pub enum Algorithm {
 }
 
 impl Algorithm {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::MlKem,
         Self::Hqc,
         Self::Rsa,
+        Self::Ntru,
         Self::Aes,
         Self::ChaCha20,
+        Self::MlDsa,
+        Self::SlhDsa,
         Self::Sha2,
         Self::Sha3,
     ];
@@ -45,8 +51,11 @@ impl Algorithm {
             Self::MlKem => "ML-KEM",
             Self::Hqc => "HQC",
             Self::Rsa => "RSA",
+            Self::Ntru => "NTRU Prime",
             Self::Aes => "AES-256",
             Self::ChaCha20 => "ChaCha20",
+            Self::MlDsa => "ML-DSA",
+            Self::SlhDsa => "SLH-DSA",
             Self::Sha2 => "SHA-2",
             Self::Sha3 => "SHA-3",
         }
@@ -54,17 +63,21 @@ impl Algorithm {
 }
 
 /// What the attacker managed to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     /// Recovered the original contents.
     pub read: bool,
     /// Changed the file, and Ropework accepted the change.
-    pub forged: bool,
+    pub changed: bool,
+    /// Made a file that Ropework accepted as signed by someone else.
+    pub faked: bool,
+    /// The attacker's best guess at the contents.
+    pub guess: Vec<u8>,
 }
 
 impl Outcome {
-    pub fn protected(self) -> bool {
-        !self.read && !self.forged
+    pub fn protected(&self) -> bool {
+        !(self.read || self.changed || self.faked)
     }
 }
 
