@@ -124,3 +124,35 @@ fn only_the_owner_can_read_a_private_key() {
         .mode();
     assert_eq!(mode & 0o077, 0);
 }
+
+#[test]
+fn checks_who_sent_a_file() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    for name in ["ana", "eve"] {
+        works(folder, &["keygen", "--out", name, "--no-passphrase"]);
+    }
+    let locked = "contract.pdf.rope";
+    works(
+        folder,
+        &[
+            "encrypt",
+            "contract.pdf",
+            "--to",
+            "ben.pub",
+            "--from",
+            "ana.key",
+        ],
+    );
+
+    let open = |sender, out| {
+        vec![
+            "decrypt", locked, "--key", "ben.key", "--from", sender, "--out", out,
+        ]
+    };
+    assert!(
+        works(folder, &open("ana.pub", "opened.pdf")).contains("Signed by the owner of ana.pub")
+    );
+    assert!(fails(folder, &open("eve.pub", "fake.pdf")).contains("expected sender"));
+    assert!(!folder.join("fake.pdf").exists());
+}
