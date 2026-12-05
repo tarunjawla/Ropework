@@ -68,9 +68,9 @@ fn random_data_is_never_a_file_or_a_key() {
         let garbage = random.bytes(len);
         for prefix in [
             &b""[..],
-            b"ROPEWORK\0\x01",
-            b"ROPEWPUB\0\x01",
-            b"ROPEWSEC\0\x01",
+            b"ROPEWORK\0\x03",
+            b"ROPEWPUB\0\x03",
+            b"ROPEWSEC\0\x03",
         ] {
             let bytes = [prefix, &garbage].concat();
             assert!(decrypt(&BEN, &bytes).is_err(), "case {case}");
