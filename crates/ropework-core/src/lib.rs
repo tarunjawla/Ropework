@@ -20,12 +20,13 @@ mod kdf;
 mod kem;
 mod keys;
 mod passphrase;
+mod sign;
 
 pub use file::{decrypt, decrypt_stream, encrypt, encrypt_stream};
 pub use keys::{PublicKey, SecretKey};
 
-/// Format name and version. Starts every file and is mixed into every key.
-pub(crate) const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x01";
+/// Format name and version. Starts every file and is mixed into its keys.
+pub(crate) const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x03";
 
 /// Everything that can go wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub enum Error {
     InvalidKey,
     /// The file could not be opened. Deliberately gives no further detail.
     DecryptionFailed,
+    /// The file opened, but the expected sender didn't sign it.
+    WrongSender,
     /// The passphrase is wrong, or the private key file is damaged.
     WrongPassphrase,
     /// Reading or writing data failed.
@@ -50,6 +53,7 @@ impl std::fmt::Display for Error {
             Error::DecryptionFailed => {
                 "the file is damaged, altered, or locked for a different key"
             }
+            Error::WrongSender => "the file wasn't signed by the expected sender",
             Error::WrongPassphrase => "wrong passphrase, or the private key file is damaged",
             Error::Io(kind) => return write!(f, "could not read or write data: {kind}"),
         })
