@@ -4,14 +4,17 @@ use sha2::{Digest, Sha512};
 use sha3::Sha3_256;
 use zeroize::Zeroizing;
 
-use crate::kem::{Hqc, Kem, MlKem, Rsa};
+use crate::kem::{Hqc, Kem, MlKem, Ntru, Rsa};
+use crate::sign::{self, SignKey};
 use crate::{Error, passphrase};
 
-const PUBLIC_PREFIX: &[u8; 10] = b"ROPEWPUB\x00\x01";
-const SECRET_PREFIX: &[u8; 10] = b"ROPEWSEC\x00\x01";
-pub(crate) const PUBLIC_LEN: usize = MlKem::PUBLIC_LEN + Hqc::PUBLIC_LEN + Rsa::PUBLIC_LEN;
+const PUBLIC_PREFIX: &[u8; 10] = b"ROPEWPUB\x00\x03";
+const SECRET_PREFIX: &[u8; 10] = b"ROPEWSEC\x00\x03";
+pub(crate) const PUBLIC_LEN: usize =
+    MlKem::PUBLIC_LEN + Hqc::PUBLIC_LEN + Rsa::PUBLIC_LEN + Ntru::PUBLIC_LEN + sign::PUBLIC_LEN;
+const NTRU_SECRET_LEN: usize = 3059;
 
-/// The key you share, so others can encrypt files for you.
+/// The key you share, so others can encrypt files for you and check your signature.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PublicKey(pub(crate) Vec<u8>);
 
@@ -28,11 +31,12 @@ impl PublicKey {
             return Err(Error::InvalidKey);
         }
         let key = Self(key.to_vec());
-        // Using each part once confirms that all three are valid.
-        let (ml_kem, hqc, rsa) = key.parts();
+        // Using each key-sharing part once confirms that all four are valid.
+        let [ml_kem, hqc, rsa, ntru, _] = key.parts();
         MlKem::encapsulate(ml_kem)?;
         Hqc::encapsulate(hqc)?;
         Rsa::encapsulate(rsa)?;
+        Ntru::encapsulate(ntru)?;
         Ok(key)
     }
 
@@ -48,38 +52,53 @@ impl PublicKey {
         groups.collect::<Vec<_>>().join(" ")
     }
 
-    pub(crate) fn parts(&self) -> (&[u8], &[u8], &[u8]) {
+    /// The ML-KEM, HQC, RSA, NTRU Prime and signing parts.
+    pub(crate) fn parts(&self) -> [&[u8]; 5] {
         let (ml_kem, rest) = self.0.split_at(MlKem::PUBLIC_LEN);
-        let (hqc, rsa) = rest.split_at(Hqc::PUBLIC_LEN);
-        (ml_kem, hqc, rsa)
+        let (hqc, rest) = rest.split_at(Hqc::PUBLIC_LEN);
+        let (rsa, rest) = rest.split_at(Rsa::PUBLIC_LEN);
+        let (ntru, sign) = rest.split_at(Ntru::PUBLIC_LEN);
+        [ml_kem, hqc, rsa, ntru, sign]
     }
 }
 
-/// The key you keep private. It opens files encrypted with your [`PublicKey`].
+/// The key you keep private. It opens files sent to you, and signs files you send.
 pub struct SecretKey {
     pub(crate) ml_kem: MlKem,
     pub(crate) hqc: Hqc,
     pub(crate) rsa: Rsa,
+    pub(crate) ntru: Ntru,
+    pub(crate) sign: SignKey,
     public: PublicKey,
 }
 
 impl SecretKey {
     /// Create a new random key.
     pub fn generate() -> Result<Self, Error> {
-        Self::new(MlKem::generate()?, Hqc::generate()?, Rsa::generate()?)
+        Self::new(
+            MlKem::generate()?,
+            Hqc::generate()?,
+            Rsa::generate()?,
+            Ntru::generate()?,
+            SignKey::generate()?,
+        )
     }
 
-    fn new(ml_kem: MlKem, hqc: Hqc, rsa: Rsa) -> Result<Self, Error> {
+    fn new(ml_kem: MlKem, hqc: Hqc, rsa: Rsa, ntru: Ntru, sign: SignKey) -> Result<Self, Error> {
         let public = [
             ml_kem.public_bytes()?,
             hqc.public_bytes()?,
             rsa.public_bytes()?,
+            ntru.public_bytes()?,
+            sign.public_bytes(),
         ]
         .concat();
         Ok(Self {
             ml_kem,
             hqc,
             rsa,
+            ntru,
+            sign,
             public: PublicKey(public),
         })
     }
@@ -107,21 +126,28 @@ impl SecretKey {
     /// Encode the key for saving. **The result is not encrypted.**
     pub fn to_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         let (ml_kem, hqc) = (self.ml_kem.secret_bytes()?, self.hqc.secret_bytes()?);
+        let (ntru, sign) = (self.ntru.secret_bytes()?, self.sign.secret_bytes());
         let rsa = self.rsa.secret_bytes()?;
-        Ok(Zeroizing::new(
-            [SECRET_PREFIX.as_slice(), &ml_kem, &hqc, &rsa].concat(),
-        ))
+        let parts = [SECRET_PREFIX.as_slice(), &ml_kem, &hqc, &ntru, &sign, &rsa];
+        Ok(Zeroizing::new(parts.concat()))
     }
 
     /// Read a key written by [`SecretKey::to_bytes`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let key = bytes.strip_prefix(SECRET_PREFIX).ok_or(Error::InvalidKey)?;
-        let (ml_kem, rest) = key.split_at_checked(64).ok_or(Error::InvalidKey)?;
-        let (hqc, rsa) = rest.split_at_checked(32).ok_or(Error::InvalidKey)?;
+        if key.len() < 64 + 32 + NTRU_SECRET_LEN + sign::SECRET_LEN {
+            return Err(Error::InvalidKey);
+        }
+        let (ml_kem, rest) = key.split_at(64);
+        let (hqc, rest) = rest.split_at(32);
+        let (ntru, rest) = rest.split_at(NTRU_SECRET_LEN);
+        let (sign, rsa) = rest.split_at(sign::SECRET_LEN);
         Self::new(
             MlKem::from_secret(ml_kem)?,
             Hqc::from_secret(hqc)?,
             Rsa::from_secret(rsa)?,
+            Ntru::from_secret(ntru)?,
+            SignKey::from_secret(sign)?,
         )
     }
 }
