@@ -1,71 +1,177 @@
-//! Encrypts and decrypts whole files, one block at a time (SPEC sections 5, 7 and 8).
+//! Encrypts and decrypts whole files, one block at a time (SPEC sections 5 to 9).
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Cursor, ErrorKind, Read, Write};
 
 use zeroize::Zeroizing;
 
 use crate::block::{BLOCK, SEAL, lock, open};
 use crate::kdf::{Keys, derive};
-use crate::kem::{Hqc, Kem, MlKem, Rsa};
+use crate::kem::{Hqc, Kem, MlKem, Ntru, Rsa};
+use crate::sign::{SIGNATURE, SignKey, Summary, verify};
 use crate::{Error, PREFIX, PublicKey, SecretKey};
 
-const CIPHERTEXTS: usize = MlKem::CIPHERTEXT_LEN + Hqc::CIPHERTEXT_LEN + Rsa::CIPHERTEXT_LEN;
-pub(crate) const HEADER: usize = PREFIX.len() + CIPHERTEXTS;
+const CIPHERTEXTS: usize =
+    MlKem::CIPHERTEXT_LEN + Hqc::CIPHERTEXT_LEN + Rsa::CIPHERTEXT_LEN + Ntru::CIPHERTEXT_LEN;
+/// The prefix, then one byte that says whether the file is signed, then the ciphertexts.
+pub(crate) const HEADER: usize = PREFIX.len() + 1 + CIPHERTEXTS;
 
 /// Encrypt `data` so that only the owner of `recipient` can read it.
 pub fn encrypt(recipient: &PublicKey, data: &[u8]) -> Result<Vec<u8>, Error> {
     let blocks = data.len().div_ceil(BLOCK).max(1);
     let mut out = Vec::with_capacity(HEADER + data.len() + blocks * SEAL);
-    encrypt_stream(recipient, data, &mut out)?;
+    encrypt_stream(recipient, None, data, &mut out)?;
     Ok(out)
 }
 
-/// Open a file made by [`encrypt`]. Returns nothing unless every block is intact.
+/// Open a file without checking who sent it. Returns nothing unless every block is intact.
 pub fn decrypt(key: &SecretKey, file: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     // Reserving the space up front means no unwiped copies are left behind.
     let mut out = Zeroizing::new(Vec::with_capacity(file.len()));
-    decrypt_stream(key, file, &mut *out)?;
+    decrypt_stream(key, None, file, &mut *out)?;
     Ok(out)
 }
 
 /// Encrypt data of any size without loading it all into memory.
+///
+/// Give a `sender` to sign the file, so the recipient can check who it came from.
 pub fn encrypt_stream(
     recipient: &PublicKey,
+    sender: Option<&SecretKey>,
     input: impl Read,
     mut output: impl Write,
 ) -> Result<(), Error> {
-    let (ml_kem, hqc, rsa) = recipient.parts();
+    let [ml_kem, hqc, rsa, ntru, _] = recipient.parts();
     let (c1, s1) = MlKem::encapsulate(ml_kem)?;
     let (c2, s2) = Hqc::encapsulate(hqc)?;
     let (c3, s3) = Rsa::encapsulate(rsa)?;
-    let keys = derive([&s1, &s2, &s3], &[PREFIX, &recipient.0, &c1, &c2, &c3]);
-    for part in [PREFIX.as_slice(), &c1, &c2, &c3] {
-        output.write_all(part)?;
+    let (c4, s4) = Ntru::encapsulate(ntru)?;
+    let signed = [u8::from(sender.is_some())];
+    let header = [PREFIX.as_slice(), &signed, &c1, &c2, &c3, &c4].concat();
+    let keys = derive(&[&s1, &s2, &s3, &s4], &[&header, &recipient.0]);
+    output.write_all(&header)?;
+    match sender {
+        None => write_blocks(&keys, input, output),
+        Some(sender) => {
+            let summary = Summary::new(&[&header, &recipient.0, &sender.public_key().0]);
+            let input = Signing {
+                input,
+                key: &sender.sign,
+                summary: Some(summary),
+                signature: Cursor::default(),
+            };
+            write_blocks(&keys, input, output)
+        }
     }
-    write_blocks(&keys, input, output)
 }
 
 /// Decrypt data of any size without loading it all into memory.
+///
+/// Give a `sender` to accept the file only if they signed it. Returns whether the file is
+/// signed, **which proves nothing unless you gave a `sender`**.
 ///
 /// Blocks are written as they are checked, so a file that was cut short is only noticed at
 /// the end. **If this returns an error, discard everything written to `output`.**
 pub fn decrypt_stream(
     key: &SecretKey,
+    sender: Option<&PublicKey>,
     mut input: impl Read,
-    output: impl Write,
-) -> Result<(), Error> {
+    mut output: impl Write,
+) -> Result<bool, Error> {
     let mut header = vec![0; HEADER];
     if fill(&mut input, &mut header)? < HEADER || !header.starts_with(PREFIX) {
         return Err(Error::DecryptionFailed);
     }
-    let ciphertexts = &header[PREFIX.len()..];
+    let (start, ciphertexts) = header.split_at(PREFIX.len() + 1);
+    let signed = match start[PREFIX.len()] {
+        0 => false,
+        1 => true,
+        _ => return Err(Error::DecryptionFailed),
+    };
     let (c1, rest) = ciphertexts.split_at(MlKem::CIPHERTEXT_LEN);
-    let (c2, c3) = rest.split_at(Hqc::CIPHERTEXT_LEN);
+    let (c2, rest) = rest.split_at(Hqc::CIPHERTEXT_LEN);
+    let (c3, c4) = rest.split_at(Rsa::CIPHERTEXT_LEN);
     let s1 = key.ml_kem.decapsulate(c1)?;
     let s2 = key.hqc.decapsulate(c2)?;
     let s3 = key.rsa.decapsulate(c3)?;
-    let keys = derive([&s1, &s2, &s3], &[PREFIX, &key.public_key().0, ciphertexts]);
-    read_blocks(&keys, input, output)
+    let s4 = key.ntru.decapsulate(c4)?;
+    let recipient = &key.public_key().0;
+    let keys = derive(&[&s1, &s2, &s3, &s4], &[&header, recipient]);
+    if !signed {
+        read_blocks(&keys, input, output)?;
+        return if sender.is_some() {
+            Err(Error::WrongSender)
+        } else {
+            Ok(false)
+        };
+    }
+
+    let mut summary = sender.map(|sender| Summary::new(&[&header, recipient, &sender.0]));
+    let mut checking = Checking {
+        output: &mut output,
+        summary: summary.as_mut(),
+        held: Zeroizing::new(Vec::with_capacity(BLOCK + SIGNATURE)),
+    };
+    read_blocks(&keys, input, &mut checking)?;
+    let signature = checking.held;
+    if signature.len() != SIGNATURE {
+        return Err(Error::DecryptionFailed);
+    }
+    if let (Some(sender), Some(summary)) = (sender, summary) {
+        let [.., sign] = sender.parts();
+        if !verify(sign, summary, &signature) {
+            return Err(Error::WrongSender);
+        }
+    }
+    Ok(true)
+}
+
+/// Passes data through, then adds a signature at the end.
+struct Signing<'a, R> {
+    input: R,
+    key: &'a SignKey,
+    /// Taken once the input ends.
+    summary: Option<Summary>,
+    signature: Cursor<Vec<u8>>,
+}
+
+impl<R: Read> Read for Signing<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(summary) = &mut self.summary {
+            let len = self.input.read(buffer)?;
+            summary.update(&buffer[..len]);
+            if len > 0 || buffer.is_empty() {
+                return Ok(len);
+            }
+        }
+        if let Some(summary) = self.summary.take() {
+            self.signature = Cursor::new(self.key.sign(summary));
+        }
+        self.signature.read(buffer)
+    }
+}
+
+/// Passes data through, but holds back the signature at the end.
+struct Checking<'a, W> {
+    output: W,
+    summary: Option<&'a mut Summary>,
+    held: Zeroizing<Vec<u8>>,
+}
+
+impl<W: Write> Write for Checking<'_, W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.held.extend_from_slice(data);
+        let ready = self.held.len().saturating_sub(SIGNATURE);
+        self.output.write_all(&self.held[..ready])?;
+        if let Some(summary) = &mut self.summary {
+            summary.update(&self.held[..ready]);
+        }
+        self.held.drain(..ready);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.flush()
+    }
 }
 
 fn write_blocks(keys: &Keys, input: impl Read, mut output: impl Write) -> Result<(), Error> {
@@ -147,13 +253,14 @@ mod tests {
     /// The expected value comes from `tools/check_spec.py`, written separately from SPEC.md.
     #[test]
     fn matches_the_python_version() {
-        let secrets = [1, 2, 3].map(|n| Zeroizing::new([n; 32]));
+        let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
         let (public, data) = (pattern(PUBLIC_LEN, 1), pattern(BLOCK + 1000, 5));
         let c1 = pattern(MlKem::CIPHERTEXT_LEN, 2);
         let c2 = pattern(Hqc::CIPHERTEXT_LEN, 3);
         let c3 = pattern(Rsa::CIPHERTEXT_LEN, 4);
-        let keys = derive(secrets.each_ref(), &[PREFIX, &public, &c1, &c2, &c3]);
-        let mut file = [PREFIX.as_slice(), &c1, &c2, &c3].concat();
+        let c4 = pattern(Ntru::CIPHERTEXT_LEN, 6);
+        let mut file = [PREFIX.as_slice(), &[0], &c1, &c2, &c3, &c4].concat();
+        let keys = derive(&secrets.each_ref(), &[&file, &public]);
         write_blocks(&keys, data.as_slice(), &mut file).unwrap();
 
         let digest: String = Sha256::digest(&file)
@@ -162,7 +269,7 @@ mod tests {
             .collect();
         assert_eq!(
             digest,
-            "47f6803024eeafb90daefca6c39e06f1a229054acb92fb71137e99e0a215b7b2"
+            "c43f88ee4c0dda4132b65a90aa0bcf0f0ff404c7b9abe4a5499cb9389041abcf"
         );
         let mut opened = Vec::new();
         read_blocks(&keys, &file[HEADER..], &mut opened).unwrap();
