@@ -11,9 +11,12 @@ use sha3::Sha3_256;
 
 pub type Key = [u8; 32];
 
-pub const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x01";
-pub const HEADER: usize = 16383;
+/// Lengths, in bytes.
+pub const PREFIX: usize = 10;
+pub const HEADER: usize = 18231;
 pub const SEAL: usize = 64;
+pub const ML_DSA: usize = 4627;
+pub const SIGNATURES: usize = ML_DSA + 29792;
 
 pub fn hmac_sha2(key: &[u8], data: &[u8]) -> Key {
     let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
@@ -33,8 +36,9 @@ pub fn xor(a: &Key, b: &Key) -> Key {
 }
 
 /// One hash family's half of the four keys (SPEC section 6).
-pub fn key_halves(hmac: fn(&[u8], &[u8]) -> Key, shared: &[u8], transcript: &[u8]) -> [Key; 4] {
-    [1, 2, 3, 4].map(|label| hmac(shared, &[&[label], transcript].concat()))
+pub fn key_halves(hmac: fn(&[u8], &[u8]) -> Key, input: &[u8]) -> [Key; 4] {
+    let label = b"Ropework format 3 key derivation";
+    [1, 2, 3, 4].map(|number| hmac(label, &[&[number], input].concat()))
 }
 
 /// The AES keystream for block 0.
