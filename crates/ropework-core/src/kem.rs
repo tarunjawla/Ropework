@@ -1,16 +1,18 @@
-//! Three ways to share a secret, behind one interface (SPEC sections 2 and 5).
+//! Four ways to share a secret, behind one interface (SPEC sections 2 and 5).
 
-use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der, PublicKeyX509Der};
-use aws_lc_rs::rsa::{
-    KeySize, OAEP_SHA512_MGF1SHA512, OaepPrivateDecryptingKey, OaepPublicEncryptingKey,
-    PrivateDecryptingKey, PublicEncryptingKey,
-};
+use getrandom::SysRng;
 use hqc_kem::hqc256;
 use ml_kem::kem::{Decapsulate, KeyExport};
 use ml_kem::ml_kem_1024;
+use rand_core::UnwrapErr;
+use sntrup_kem::sntrup1277;
 use zeroize::Zeroizing;
 
 use crate::Error;
+
+#[cfg_attr(target_arch = "wasm32", path = "kem/rsa_web.rs")]
+mod rsa;
+pub(crate) use rsa::Rsa;
 
 /// A 32-byte secret that is wiped from memory when dropped.
 pub(crate) type Secret = Zeroizing<[u8; 32]>;
@@ -126,82 +128,43 @@ fn to_secret(bytes: &[u8]) -> Result<Secret, Error> {
     ))
 }
 
-pub(crate) struct Rsa(PrivateDecryptingKey);
+/// Streamlined NTRU Prime. It uses SHA-2 inside, where ML-KEM and HQC use SHA-3.
+pub(crate) struct Ntru(sntrup1277::DecapsulationKey);
 
-/// The fixed bytes around the modulus in a DER-encoded RSA-3072 public key with e = 65537.
-const RSA_DER_START: &[u8] = &[
-    0x30, 0x82, 0x01, 0xa2, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
-    0x01, 0x05, 0x00, 0x03, 0x82, 0x01, 0x8f, 0x00, 0x30, 0x82, 0x01, 0x8a, 0x02, 0x82, 0x01, 0x81,
-    0x00,
-];
-const RSA_DER_END: &[u8] = &[0x02, 0x03, 0x01, 0x00, 0x01];
-
-impl Kem for Rsa {
-    const PUBLIC_LEN: usize = 384;
-    const CIPHERTEXT_LEN: usize = 384;
+impl Kem for Ntru {
+    const PUBLIC_LEN: usize = 2067;
+    const CIPHERTEXT_LEN: usize = 1847;
 
     fn generate() -> Result<Self, Error> {
-        PrivateDecryptingKey::generate(KeySize::Rsa3072)
-            .map(Self)
-            .map_err(|_| Error::Random)
+        // Not from a seed: the library expands seeds with ChaCha20, which might be broken.
+        random::<32>()?;
+        Ok(Self(sntrup1277::generate_key(&mut UnwrapErr(SysRng)).1))
     }
 
     fn from_secret(bytes: &[u8]) -> Result<Self, Error> {
-        let key = Self(PrivateDecryptingKey::from_pkcs8(bytes).map_err(|_| Error::InvalidKey)?);
-        key.public_bytes()?; // rejects any other key size or exponent
-        Ok(key)
+        let key = sntrup1277::DecapsulationKey::try_from(bytes);
+        Ok(Self(key.map_err(|_| Error::InvalidKey)?))
     }
 
     fn secret_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
-        let der = AsDer::<Pkcs8V1Der>::as_der(&self.0).map_err(|_| Error::InvalidKey)?;
-        Ok(Zeroizing::new(der.as_ref().to_vec()))
+        Ok(Zeroizing::new(self.0.as_ref().to_vec()))
     }
 
     fn public_bytes(&self) -> Result<Vec<u8>, Error> {
-        let der = AsDer::<PublicKeyX509Der>::as_der(&self.0.public_key())
-            .map_err(|_| Error::InvalidKey)?;
-        der.as_ref()
-            .strip_prefix(RSA_DER_START)
-            .and_then(|rest| rest.strip_suffix(RSA_DER_END))
-            .filter(|modulus| modulus.len() == Self::PUBLIC_LEN)
-            .map(<[u8]>::to_vec)
-            .ok_or(Error::InvalidKey)
+        Ok(self.0.encapsulation_key().as_ref().to_vec())
     }
 
     fn encapsulate(public: &[u8]) -> Result<(Vec<u8>, Secret), Error> {
-        if public.len() != Self::PUBLIC_LEN || public[0] < 0x80 {
-            return Err(Error::InvalidKey);
-        }
-        let key = PublicEncryptingKey::from_der(&[RSA_DER_START, public, RSA_DER_END].concat())
-            .map_err(|_| Error::InvalidKey)?;
-        let key = OaepPublicEncryptingKey::new(key).map_err(|_| Error::InvalidKey)?;
-        let secret = random::<32>()?;
-        let mut ciphertext = vec![0; Self::CIPHERTEXT_LEN];
-        key.encrypt(
-            &OAEP_SHA512_MGF1SHA512,
-            secret.as_slice(),
-            &mut ciphertext,
-            None,
-        )
-        .map_err(|_| Error::InvalidKey)?;
-        Ok((ciphertext, secret))
+        random::<32>()?;
+        let key = sntrup1277::EncapsulationKey::try_from(public).map_err(|_| Error::InvalidKey)?;
+        let (ciphertext, secret) = key.encapsulate(&mut UnwrapErr(SysRng));
+        Ok((ciphertext.as_ref().to_vec(), to_secret(secret.as_ref())?))
     }
 
     fn decapsulate(&self, ciphertext: &[u8]) -> Result<Secret, Error> {
-        // Must be random, not fixed: see SPEC section 8, step 2.
-        let mut secret = random::<32>()?;
-        let mut buffer = Zeroizing::new([0; 384]);
-        let key = OaepPrivateDecryptingKey::new(self.0.clone()).map_err(|_| Error::InvalidKey)?;
-        if let Ok(opened) = key.decrypt(
-            &OAEP_SHA512_MGF1SHA512,
-            ciphertext,
-            buffer.as_mut_slice(),
-            None,
-        ) && opened.len() == secret.len()
-        {
-            secret.copy_from_slice(opened);
-        }
-        Ok(secret)
+        let ciphertext =
+            sntrup1277::Ciphertext::try_from(ciphertext).map_err(|_| Error::DecryptionFailed)?;
+        to_secret(self.0.decapsulate(&ciphertext).as_ref())
     }
 }
 
@@ -234,6 +197,11 @@ mod tests {
     #[test]
     fn hqc() {
         check::<Hqc>();
+    }
+
+    #[test]
+    fn ntru() {
+        check::<Ntru>();
     }
 
     #[test]
