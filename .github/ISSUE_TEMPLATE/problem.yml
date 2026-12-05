@@ -1,0 +1,27 @@
+name: Report a problem
+description: A flaw in the design, the proof, the code, or the docs.
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - The design or file format (SPEC.md)
+        - The security argument (docs/proof.md)
+        - The code
+        - The web lab
+        - The documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's wrong?
+      description: For a security flaw, say what an attacker could do and what they would need.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: Commands, a file, or a line in the proof. Leave empty if it doesn't apply.
