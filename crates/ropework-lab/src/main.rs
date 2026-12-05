@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use ropework_core::SecretKey;
 use ropework_lab::{Algorithm, LARGEST, Outcome, Referee, SMALLEST, groups};
 
 /// Break Ropework's algorithms on purpose, and see whether a file stays protected.
@@ -35,10 +36,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     if data.len() < SMALLEST {
         return Err(format!("choose a file of at least {SMALLEST} bytes").into());
     }
-    let referee = Referee::new(&data)?;
+    let referee = Referee::new(SecretKey::generate()?, &data)?;
 
     if !cli.broken.is_empty() {
-        show(&cli.broken, referee.judge(&cli.broken));
+        show(&cli.broken, &referee.judge(&cli.broken));
         return Ok(());
     }
     for (size, title) in [(1, "One algorithm broken"), (2, "Two algorithms broken")] {
@@ -48,24 +49,28 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         for group in &groups {
             let outcome = referee.judge(group);
             survived += usize::from(outcome.protected());
-            show(group, outcome);
+            show(group, &outcome);
         }
         println!("  Survived {survived} of {}\n", groups.len());
     }
     Ok(())
 }
 
-fn show(broken: &[Algorithm], outcome: Outcome) {
-    let names = broken
+fn show(broken: &[Algorithm], outcome: &Outcome) {
+    let names: Vec<_> = broken.iter().map(|a| a.name()).collect();
+    let wins = [
+        (outcome.read, "read the file"),
+        (outcome.changed, "changed it unnoticed"),
+        (outcome.faked, "faked the sender"),
+    ];
+    let wins: Vec<_> = wins
         .iter()
-        .map(|a| a.name())
-        .collect::<Vec<_>>()
-        .join(" + ");
-    let result = match (outcome.read, outcome.forged) {
-        (false, false) => "protected",
-        (true, false) => "BROKEN: the attacker read the file",
-        (false, true) => "BROKEN: the attacker changed the file unnoticed",
-        (true, true) => "BROKEN: the attacker read the file and changed it unnoticed",
+        .filter(|(won, _)| *won)
+        .map(|(_, what)| *what)
+        .collect();
+    let result = match wins.is_empty() {
+        true => "protected".to_string(),
+        false => format!("BROKEN: the attacker {}", wins.join(", ")),
     };
-    println!("  {names:<22} {result}");
+    println!("  {:<24} {result}", names.join(" + "));
 }
