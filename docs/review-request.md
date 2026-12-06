@@ -31,7 +31,9 @@ What I'd most like checked:
 2. The choice to make every HMAC key 32 bytes, so HMAC can be treated as a random oracle.
 3. The leak model in section 2. Is "a broken algorithm gives away everything it protects"
    strong enough?
-4. The sign-then-encrypt binding in section 4.
+4. The sign-then-encrypt binding in section 4, now that the recipient's key is bound
+   through the stanzas rather than put in the signed data directly.
+5. Padding the file key with a derived key instead of encrypting it (SPEC section 5).
 
 To make checking easier, the format has published test vectors that a second
 implementation in Python reproduces, the parser is fuzzed, and every push runs the tests on
@@ -42,5 +44,5 @@ It is not audited, and I don't recommend it for real data.
 
 - Code and spec: https://github.com/tarunjawla/Ropework
 - Security argument: docs/proof.md
-- Test vectors: vectors/format-3.txt
+- Test vectors: vectors/format-4.txt
 - Web lab: (link once published)
