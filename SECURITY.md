@@ -20,7 +20,8 @@ timing protection, which doesn't matter there because its keys are thrown away.
   files are not affected, because the sender and the recipient use the same library, and
   this is not a known weakness. But a fixed library would not open about one file in seven
   that the current one made. So Ropework pins this exact version until it can keep the old
-  one for opening existing files. Details:
+  one for opening existing files. Reported upstream as
+  [RustCrypto/KEMs#437](https://github.com/RustCrypto/KEMs/issues/437). Details:
   [docs/audit/ntru-prime-reduction.md](docs/audit/ntru-prime-reduction.md).
 
 - **December 2026: out-of-bounds read in sntrup-kem 0.1.0-rc.0 on ARM64.** Found by the
