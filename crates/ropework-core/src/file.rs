@@ -240,39 +240,73 @@ fn fill(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use sha2::{Digest, Sha256};
 
     use super::*;
     use crate::keys::PUBLIC_LEN;
 
-    fn pattern(len: usize, start: usize) -> Vec<u8> {
+    /// `vectors/format-3.txt`, which `tools/check_spec.py` also checks. The Python version
+    /// was written separately from SPEC.md, so the two can't share a mistake by accident.
+    pub(crate) fn vector(name: &str) -> &'static str {
+        include_str!("../../../vectors/format-3.txt")
+            .lines()
+            .filter_map(|line| line.split('#').next()?.split_once(' '))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.trim())
+            .unwrap_or_else(|| panic!("no vector named {name}"))
+    }
+
+    pub(crate) fn pattern(len: usize, start: usize) -> Vec<u8> {
         (0..len).map(|i| (start + 7 * i + i / 256) as u8).collect()
     }
 
-    /// The expected value comes from `tools/check_spec.py`, written separately from SPEC.md.
-    #[test]
-    fn matches_the_python_version() {
-        let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
-        let (public, data) = (pattern(PUBLIC_LEN, 1), pattern(BLOCK + 1000, 5));
+    pub(crate) fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub(crate) fn header(signed: u8) -> Vec<u8> {
         let c1 = pattern(MlKem::CIPHERTEXT_LEN, 2);
         let c2 = pattern(Hqc::CIPHERTEXT_LEN, 3);
         let c3 = pattern(Rsa::CIPHERTEXT_LEN, 4);
         let c4 = pattern(Ntru::CIPHERTEXT_LEN, 6);
-        let mut file = [PREFIX.as_slice(), &[0], &c1, &c2, &c3, &c4].concat();
-        let keys = derive(&secrets.each_ref(), &[&file, &public]);
-        write_blocks(&keys, data.as_slice(), &mut file).unwrap();
+        [PREFIX.as_slice(), &[signed], &c1, &c2, &c3, &c4].concat()
+    }
 
-        let digest: String = Sha256::digest(&file)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(
-            digest,
-            "c43f88ee4c0dda4132b65a90aa0bcf0f0ff404c7b9abe4a5499cb9389041abcf"
-        );
-        let mut opened = Vec::new();
-        read_blocks(&keys, &file[HEADER..], &mut opened).unwrap();
-        assert_eq!(opened, data);
+    fn keys(header: &[u8]) -> Keys {
+        let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
+        derive(&secrets.each_ref(), &[header, &pattern(PUBLIC_LEN, 1)])
+    }
+
+    #[test]
+    fn keys_match_the_vectors() {
+        let keys = keys(&header(0));
+        let all = [&keys.aes, &keys.chacha, &keys.seal_sha2, &keys.seal_sha3];
+        for (number, key) in (1..).zip(all) {
+            assert_eq!(hex(key.as_slice()), vector(&format!("key-{number}")));
+        }
+    }
+
+    #[test]
+    fn files_match_the_vectors() {
+        let cases = [
+            ("file-empty", 0, 0),
+            ("file-one-byte", 1, 0),
+            ("file-one-block", BLOCK, 0),
+            ("file-block-and-a-bit", BLOCK + 1000, 0),
+            ("file-three-blocks", 2 * BLOCK + 7, 0),
+            ("file-signed-flag", 1000, 1),
+        ];
+        for (name, len, signed) in cases {
+            let data = pattern(len, 5);
+            let mut file = header(signed);
+            let keys = keys(&file);
+            write_blocks(&keys, data.as_slice(), &mut file).unwrap();
+            assert_eq!(hex(&Sha256::digest(&file)), vector(name), "{name}");
+
+            let mut opened = Vec::new();
+            read_blocks(&keys, &file[HEADER..], &mut opened).unwrap();
+            assert_eq!(opened, data, "{name}");
+        }
     }
 }
