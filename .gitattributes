@@ -1,3 +1,5 @@
 # Test files from Ropework 0.3 must keep their exact bytes on every system.
 crates/ropework-core/tests/v3/** -text
 *.rope -text
+# Test vectors are compared byte for byte, so Windows checkouts mustn't change line endings.
+vectors/** -text
