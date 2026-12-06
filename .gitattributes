@@ -1,0 +1,3 @@
+# Test files from Ropework 0.3 must keep their exact bytes on every system.
+crates/ropework-core/tests/v3/** -text
+*.rope -text
