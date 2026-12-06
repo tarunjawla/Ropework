@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Second implementation of SPEC.md sections 5 to 8, using Python and OpenSSL.
+"""Second implementation of SPEC.md sections 4 to 8, using Python and OpenSSL.
 
 Builds files, keys and signing summaries from fixed inputs, for format 4 and for format 3
 (which Ropework still opens), and prints one line per test vector. `vectors/format-4.txt`
@@ -27,6 +27,12 @@ PREFIX_4 = b"ROPEWORK\x00\x04"
 WRAP_KEY = b"Ropework format 4: wrap file key"
 DATA_KEY = b"Ropework format 4: file data key"
 SIGN_LABEL_4 = b"Ropework format 4 file signature"
+CARD_PREFIX = b"ROPEWPUB\x00\x04"
+CARD_LABEL = b"Ropework key card self-signature"
+REVOCATION_PREFIX = b"ROPEWREV\x00\x01"
+REVOCATION_LABEL = b"Ropework key revocation by owner"
+PLUGIN_PREFIX = b"ROPEWPLG\x00\x01"
+PLUGIN_KEY = b"Ropework key locked by a plugin."
 BLOCK = 65536
 PUBLIC_LEN = 13912
 
@@ -142,6 +148,31 @@ def summary_4(message):
     return SIGN_LABEL_4 + hashlib.sha512(x).digest() + hashlib.sha3_512(x).digest()
 
 
+def signed(label, x):
+    """What both signature schemes sign, for any label (SPEC sections 4.2 and 8)."""
+    return label + hashlib.sha512(x).digest() + hashlib.sha3_512(x).digest()
+
+
+def card_summary():
+    """SPEC section 4.2: a card for "Ana", made at 1000, with no expiry."""
+    u64 = lambda n: n.to_bytes(8, "big")  # noqa: E731
+    card = CARD_PREFIX + bytes([3]) + b"Ana" + u64(1000) + u64(0) + pattern(PUBLIC_LEN, 1)
+    return signed(CARD_LABEL, card)
+
+
+def revocation_summary():
+    """SPEC section 4.2: replaced at 1500, by the key with fingerprint pattern(32, 3)."""
+    statement = REVOCATION_PREFIX + (1500).to_bytes(8, "big") + bytes([2]) + pattern(32, 3)
+    return signed(REVOCATION_LABEL, pattern(PUBLIC_LEN, 1) + statement)
+
+
+def plugin_keys():
+    """SPEC section 4.3: plugin "test", argument "key-1", wrapped key pattern(32, 4)."""
+    head = PLUGIN_PREFIX + bytes([4]) + b"test" + (5).to_bytes(2, "big") + b"key-1"
+    head += (32).to_bytes(2, "big") + pattern(32, 4)
+    return kdf(PLUGIN_KEY, pattern(32, 6), head)
+
+
 def vectors_4():
     sha256 = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
     out = {}
@@ -158,6 +189,10 @@ def vectors_4():
     out["file-signed-flag"] = sha256(encrypt_4(pattern(1000, 5), signed=1))
     out["file-two-recipients"] = sha256(encrypt_4(pattern(1000, 5), recipients=2))
     out["summary"] = summary_4(pattern(100, 8)).hex()
+    out["card-summary"] = card_summary().hex()
+    out["revocation-summary"] = revocation_summary().hex()
+    for j, key in enumerate(plugin_keys(), start=1):
+        out[f"plugin-key-{j}"] = key.hex()
     return out
 
 
