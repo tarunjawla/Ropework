@@ -1,8 +1,9 @@
 //! Runs the real `ropework` command.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
@@ -17,6 +18,27 @@ fn ropework_with(folder: &Path, passphrase: &str, arguments: &[&str]) -> Output 
         .args(arguments)
         .output()
         .unwrap()
+}
+
+/// Runs with `input` on standard input. No passphrase in the environment.
+fn piped(folder: &Path, arguments: &[&str], input: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ropework"))
+        .current_dir(folder)
+        .env_remove("ROPEWORK_PASSPHRASE")
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    output
 }
 
 fn works(folder: &Path, arguments: &[&str]) -> String {
@@ -349,4 +371,140 @@ fn a_damaged_key_file_is_explained() {
     fs::write(folder.join("half.pub"), public).unwrap();
     let error = fails(folder, &["encrypt", "contract.pdf", "--to", "half.pub"]);
     assert!(error.contains("not a Ropework key"), "{error}");
+}
+
+#[test]
+fn encrypts_for_several_people() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["keygen", "--out", "ana"]);
+    works(folder, &["keygen", "--out", "cleo"]);
+    works(
+        folder,
+        &[
+            "encrypt",
+            "contract.pdf",
+            "--to",
+            "ben.pub",
+            "--to",
+            "ana.pub",
+        ],
+    );
+    for (person, out) in [("ben", "for-ben.pdf"), ("ana", "for-ana.pdf")] {
+        let key = format!("{person}.key");
+        works(
+            folder,
+            &["decrypt", "contract.pdf.rope", "--key", &key, "--out", out],
+        );
+        assert_eq!(fs::read(folder.join(out)).unwrap(), b"the contract");
+    }
+    let error = fails(
+        folder,
+        &[
+            "decrypt",
+            "contract.pdf.rope",
+            "--key",
+            "cleo.key",
+            "--out",
+            "x.pdf",
+        ],
+    );
+    assert!(error.contains("locked for a different key"), "{error}");
+}
+
+#[test]
+fn works_in_a_pipe() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    fs::write(folder.join("pass"), "correct horse\n").unwrap();
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+
+    let locked = piped(folder, &["encrypt", "-", "--to", "ben.pub"], &data);
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    assert!(String::from_utf8_lossy(&locked.stderr).contains("standard output"));
+    assert!(locked.stdout.starts_with(b"ROPEWORK\x00\x04"));
+
+    let arguments = [
+        "decrypt",
+        "-",
+        "--key",
+        "ben.key",
+        "--passphrase-file",
+        "pass",
+    ];
+    let opened = piped(folder, &arguments, &locked.stdout);
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    assert_eq!(opened.stdout, data);
+
+    // A damaged file fails, and says to throw away what was written.
+    let mut damaged = locked.stdout.clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    let refused = piped(folder, &arguments, &damaged);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Throw away"));
+}
+
+#[test]
+fn reads_the_passphrase_from_a_file() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["encrypt", "contract.pdf", "--to", "ben.pub"]);
+    fs::write(folder.join("right"), "correct horse\n").unwrap();
+    fs::write(folder.join("wrong"), "wrong horse\n").unwrap();
+    let decrypt = |file: &str, out: &str| {
+        piped(
+            folder,
+            &[
+                "decrypt",
+                "contract.pdf.rope",
+                "--key",
+                "ben.key",
+                "--passphrase-file",
+                file,
+                "--out",
+                out,
+            ],
+            b"",
+        )
+    };
+    let refused = decrypt("wrong", "x.pdf");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("wrong passphrase"));
+    assert!(decrypt("right", "opened.pdf").status.success());
+    assert_eq!(
+        fs::read(folder.join("opened.pdf")).unwrap(),
+        b"the contract"
+    );
+}
+
+#[test]
+fn opens_files_from_version_0_3() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ropework-core/tests/v3");
+    for name in ["ben.key", "ana.pub", "signed.rope"] {
+        fs::copy(fixtures.join(name), folder.join(name)).unwrap();
+    }
+    let shown = works(
+        folder,
+        &[
+            "decrypt",
+            "signed.rope",
+            "--key",
+            "ben.key",
+            "--from",
+            "ana.pub",
+        ],
+    );
+    assert!(shown.contains("Signed by the owner of ana.pub"), "{shown}");
+    let expected = fs::read(fixtures.join("message.txt")).unwrap();
+    assert_eq!(fs::read(folder.join("signed")).unwrap(), expected);
 }
