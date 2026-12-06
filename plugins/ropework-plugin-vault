@@ -1,0 +1,25 @@
+#!/bin/sh
+# Ropework plugin: keeps the key to a private key file in HashiCorp Vault's transit engine.
+#
+#   ropework keygen --out me --lock-with vault:ropework
+#
+# The argument is the transit key's name. Uses the vault command with its usual VAULT_ADDR
+# and token. Set VAULT_TRANSIT_MOUNT if the engine isn't mounted at transit/.
+set -eu
+read -r line
+mount=${VAULT_TRANSIT_MOUNT:-transit}
+case "${1:-}" in
+  wrap)
+    # The plaintext goes on standard input (plaintext=-), never on a command line.
+    printf '%s' "$line" |
+      vault write -field=ciphertext "$mount/encrypt/$2" plaintext=- |
+      base64 | tr -d '\n'
+    echo
+    ;;
+  unwrap)
+    printf '%s' "$line" | base64 -d |
+      vault write -field=plaintext "$mount/decrypt/$2" ciphertext=-
+    echo
+    ;;
+  *) echo "usage: $0 wrap|unwrap KEY-NAME" >&2; exit 2 ;;
+esac
