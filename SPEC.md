@@ -1,4 +1,4 @@
-# Ropework file format, version 3 (draft)
+# Ropework file format, version 4 (draft)
 
 Status: experimental. Not audited, and may change without notice. The security argument is
 in [docs/proof.md](docs/proof.md). Do not use it to protect real sensitive data.
@@ -7,9 +7,11 @@ Goal: a file stays confidential and tamper-evident, and its sender can be checke
 **one** of ML-KEM, HQC, RSA, NTRU Prime, AES, ChaCha20, ML-DSA, SLH-DSA, SHA-2 or SHA-3 is
 completely broken.
 
-Version 1 was the format of Ropework 0.1 and 0.2. It had three KEMs, no signatures, and
-a single point of failure once RSA is broken. Version 2 was skipped, because 0.2 used that
-number for protected private keys. This version can't open version 1 files.
+Version 4 adds files for several recipients. Version 3, from Ropework 0.3, had one
+recipient; it can still be opened, and appendix A describes it. Version 1 was the format
+of Ropework 0.1 and 0.2, with three KEMs, no signatures, and a single point of failure once
+RSA is broken; it can't be opened. Version 2 was skipped, because 0.2 used that number for
+protected private keys. Key files are unchanged since version 3 and keep that number.
 
 ## 1. Notation
 
@@ -25,10 +27,12 @@ number for protected private keys. This version can't open version 1 files.
 | KEM 2 | HQC-5, reference commit `161cd4f` (2026-02-10) | SHA-3 | 7237 | 14421 |
 | KEM 3 | RSA-3072, e = 65537, OAEP with SHA-512 and MGF1-SHA-512, no label | SHA-2 | 384 | 384 |
 | KEM 4 | Streamlined NTRU Prime, sntrup1277 | SHA-2 | 2067 | 1847 |
-| Signature 1 | ML-DSA-87 (FIPS 204), deterministic, empty context | SHA-3 | 2592 | 4627 |
-| Signature 2 | SLH-DSA-SHA2-256s (FIPS 205), deterministic, empty context | SHA-2 | 64 | 29792 |
+| Signature 1 | ML-DSA-87 (FIPS 204), hedged, empty context | SHA-3 | 2592 | 4627 |
+| Signature 2 | SLH-DSA-SHA2-256s (FIPS 205), hedged, empty context | SHA-2 | 64 | 29792 |
 
-Every KEM produces a 32-byte secret. Data uses AES-256 in counter mode, ChaCha20
+Both signatures are made in the hedged (randomized) variant, which mixes fresh randomness
+into signing so a fault or side channel reveals less. Verifiers can't tell the difference,
+and nothing else in the format depends on it. Every KEM produces a 32-byte secret. Data uses AES-256 in counter mode, ChaCha20
 (RFC 8439), HMAC-SHA-512 and HMAC-SHA3-256. The HQC standard is not final. If it changes,
 the version number in section 3 must change too.
 
@@ -38,12 +42,15 @@ HQC if SHA-3 fails, and the other way around if SHA-2 fails.
 ## 3. Constants
 
 ```
-PREFIX     = "ROPEWORK" || 0x00 0x03        (10 bytes: name, then version 3)
-KDF_KEY    = "Ropework format 3 key derivation"   (32 bytes of ASCII)
-SIGN_LABEL = "Ropework format 3 file signature"   (32 bytes of ASCII)
+PREFIX     = "ROPEWORK" || 0x00 0x04        (10 bytes: name, then version 4)
+WRAP_KEY   = "Ropework format 4: wrap file key"   (32 bytes of ASCII)
+DATA_KEY   = "Ropework format 4: file data key"   (32 bytes of ASCII)
+SIGN_LABEL = "Ropework format 4 file signature"   (32 bytes of ASCII)
 BLOCK      = 65536
 SEAL       = 64
+STANZA     = 18316
 SIGNATURE  = 34419
+MAX        = 255                            (the most recipients one file can have)
 ```
 
 Every HMAC key in this format is exactly 32 bytes. See docs/proof.md, section 2.
@@ -85,7 +92,8 @@ p2    = HMAC-SHA-512(key = salt, passphrase)[..32]
 p3    = HMAC-SHA3-256(key = salt, passphrase)
 ```
 
-Derive `k1` to `k4` as in section 6, with `s = p1 || p2 || p3` and `T = P || salt`. Then
+Derive `k1` to `k4 = KDF(KDF_KEY_3, p1 || p2 || p3, P || salt)` with `KDF` from section 6
+and `KDF_KEY_3` from appendix A. Then
 encrypt and seal `K` as in section 7, as one block with `i = 0` and `last = 1`. `K` is not
 split into blocks.
 
@@ -95,28 +103,55 @@ protected file = P || salt || C_0 || S_0
 
 ## 5. Sharing the key
 
-The sender creates one 32-byte secret with each KEM: `(c1, s1)` to `(c4, s4)`. For RSA,
-`s3` is 32 fresh random bytes and `c3` is its OAEP encryption.
+The sender picks a file key `F` of 32 random bytes, and gives each recipient a copy in a
+**stanza**. For a recipient with public key `pk`, create one 32-byte secret with each KEM:
+`(c1, s1)` to `(c4, s4)`. For RSA, `s3` is 32 fresh random bytes and `c3` is its OAEP
+encryption. Then, with `KDF` from section 6:
+
+```
+s              = s1 || s2 || s3 || s4                       (128 bytes)
+c              = c1 || c2 || c3 || c4                       (18220 bytes)
+w1, w2, w3, w4 = KDF(WRAP_KEY, s, PREFIX || c || pk)
+W              = F ^ w1
+V              = HMAC-SHA-512(w3, x)[..32] || HMAC-SHA3-256(w4, x),  x = u64(0) || u8(1) || W
+stanza         = c || W || V                                (STANZA bytes)
+```
+
+`w2` is not used. `F` is padded with `w1` rather than encrypted with AES and ChaCha20:
+anyone who learns `F` can make the data's seals, so if `F` depended on the ciphers,
+breaking both would let an attacker change files, not only read them. `w1` stays secret
+while all four KEMs or either hash family stand.
+
+With `n` recipients, from 1 to `MAX`:
 
 ```
 signed = 1 if the file is signed (section 8), otherwise 0
-s      = s1 || s2 || s3 || s4                         (128 bytes)
-header = PREFIX || u8(signed) || c1 || c2 || c3 || c4  (18231 bytes)
-T      = header || pk                                  (the recipient's public key)
+header = PREFIX || u8(signed) || u8(n) || stanza_1 || ... || stanza_n
 ```
+
+Recipients may appear in any order. Nothing in the header says who they are.
 
 ## 6. Deriving the keys
 
-For `j` = 1, 2, 3, 4:
+`KDF(label, s, T)` gives four 32-byte keys. For `j` = 1, 2, 3, 4:
 
 ```
-k_j = HMAC-SHA-512(KDF_KEY, u8(j) || s || T)[..32] ^ HMAC-SHA3-256(KDF_KEY, u8(j) || s || T)
+k_j = HMAC-SHA-512(label, u8(j) || s || T)[..32] ^ HMAC-SHA3-256(label, u8(j) || s || T)
+```
+
+The secrets go in the message, not the HMAC key, so that every HMAC key has the same
+32-byte length. Each purpose has its own label, so keys made for one purpose never equal
+keys made for another.
+
+The keys for the data are
+
+```
+k1, k2, k3, k4 = KDF(DATA_KEY, F, header)
 ```
 
 `k1` is for AES, `k2` for ChaCha20, `k3` for HMAC-SHA-512 and `k4` for HMAC-SHA3-256.
-
-The secrets go in the message, not the HMAC key, so that every HMAC key has the same
-32-byte length.
+Because `T` is the whole header, removing, adding, changing or reordering any stanza
+changes every key, and every seal then fails, for every recipient.
 
 ## 7. Encrypting the data
 
@@ -145,41 +180,49 @@ file = header || C_0 || S_0 || C_1 || S_1 || ...
 To sign file contents `M`, the sender with public key `pk_A` computes
 
 ```
-X       = header || pk || pk_A || M
+X       = header || pk_A || M
 summary = SIGN_LABEL || SHA-512(X) || SHA3-512(X)       (160 bytes)
 sig     = ML-DSA-87.Sign(summary) || SLH-DSA.Sign(summary)
 ```
 
 and encrypts `M || sig`. Both signatures use the pure (not pre-hash) mode with an empty
 context string. `X` contains the header, so a signature is bound to this one file and
-this one recipient. It also contains the sender's own public key.
+these recipients: each stanza was made for one public key (section 5), and no stanza can
+be added or removed without changing `X`. It also contains the sender's own public key.
 
-To check the sender, the recipient takes the last `SIGNATURE` bytes of the decrypted data
+To check the sender, a recipient takes the last `SIGNATURE` bytes of the decrypted data
 as `sig`, rebuilds `summary` from the rest, and requires **both** signatures to verify.
+
+Every recipient knows `F`, so any of them could make a different file with the same header
+for the others. Only a signature shows that the contents are what the sender wrote.
 
 ## 9. Decrypting
 
-1. Reject the file if it is shorter than `header` plus one seal, if `PREFIX` differs, or
-   if `signed` is not 0 or 1.
-2. Recover `s1` to `s4`. **No KEM may report failure.** ML-KEM, HQC and NTRU Prime return
-   an unrelated secret for a bad ciphertext. If RSA-OAEP fails, use 32 fresh random bytes.
-   A fixed fallback would let an attacker who has broken the other KEMs test RSA ciphertexts.
-3. Derive the keys. A block is the last one if at most `BLOCK + SEAL` bytes remain.
+1. Reject the file if `PREFIX` differs (but see appendix A), if `signed` is not 0 or 1, if
+   `n` is 0, or if it is shorter than its header plus one seal.
+2. For **every** stanza, recover `s1` to `s4`, derive `w1` to `w4`, and compare `V` in
+   constant time. Use `F = W ^ w1` from the first stanza whose `V` matches; reject the
+   file if none does. Every stanza is tried, so the time taken doesn't reveal which one
+   matched. **No KEM may report failure.** ML-KEM, HQC and NTRU Prime return an unrelated
+   secret for a bad ciphertext. If RSA-OAEP fails, use 32 fresh random bytes, chosen
+   without branching on whether OAEP failed. A fixed fallback would let an attacker who
+   has broken the other KEMs test RSA ciphertexts.
+3. Derive the data keys. A block is the last one if at most `BLOCK + SEAL` bytes remain.
 4. Compute both halves of each seal and compare all 64 bytes in constant time **before**
    decrypting the block.
 5. Reject an empty last block unless it is block 0.
 6. If `signed` is 1, reject the file if the data is shorter than `SIGNATURE`.
 7. Release no data until every block has passed. Blocks may be written to a temporary
-   file as they pass. Delete that file if any later block fails.
-
-Every rejection in steps 1 to 7 must return the same error. Then, if the recipient named
-an expected sender, reject an unsigned file or one whose signatures don't both verify.
-That error may differ, because the seals have already shown the file is intact.
+   file as they pass. Delete that file if any later block fails. If the data must be
+   streamed, as to a pipe, the reader must be told to discard it on failure.
 
 ## 10. Known limits
 
 - Fatal pairs: AES with ChaCha20 (the file can be read), SHA-2 with SHA-3 (everything is
   lost), and ML-DSA or SHA-3 together with SLH-DSA or SHA-2 (the sender can be faked).
+- Every recipient of a file can read it, and could change it for the other recipients.
+  Only a signature protects them from each other.
+- Opening a file costs four decapsulations for each stanza, up to 255 of them.
 - ML-KEM and NTRU Prime are both lattice-based. A general advance against lattices could
   break both, leaving HQC and RSA.
 - All secrets depend on the operating system's random number generator.
@@ -193,14 +236,33 @@ That error may differ, because the seals have already shown the file is intact.
 
 ## 11. Test vectors
 
-[vectors/format-3.txt](vectors/format-3.txt) lists the inputs and expected outputs of
-sections 5 to 8: the four derived keys, six whole files from 0 bytes to three blocks (one
-with the signed marker), and a signing summary. The KEM ciphertexts, shared secrets and
-public keys are fixed byte patterns, so the vectors test this format and not the KEMs; the
-KEMs and signatures are checked against their own official test data.
+[vectors/format-4.txt](vectors/format-4.txt) lists the inputs and expected outputs of
+sections 5 to 8: the wrap keys and wrapped file key for one recipient, the data keys,
+six whole files from 0 bytes to three blocks (one with the signed marker), a file for two
+recipients, and a signing summary. [vectors/format-3.txt](vectors/format-3.txt) does the
+same for appendix A. The KEM ciphertexts, shared secrets, file key and public keys are
+fixed byte patterns, so the vectors test this format and not the KEMs; the KEMs and
+signatures are checked against their own official test data.
 
 Two independent implementations must reproduce every value: the Rust library
 (`cargo test`) and [tools/check_spec.py](tools/check_spec.py), which uses Python and
 OpenSSL:
 
-    python3 tools/check_spec.py --check vectors/format-3.txt
+    python3 tools/check_spec.py --check vectors/format-4.txt vectors/format-3.txt
+
+## Appendix A. Version 3
+
+Ropework 0.3 wrote version 3 files, and later versions still open them. They have one
+recipient and no file key: the KEM secrets protect the data directly.
+
+```
+PREFIX_3   = "ROPEWORK" || 0x00 0x03
+KDF_KEY_3  = "Ropework format 3 key derivation"
+SIGN_3     = "Ropework format 3 file signature"
+header     = PREFIX_3 || u8(signed) || c1 || c2 || c3 || c4    (18231 bytes)
+k1 .. k4   = KDF(KDF_KEY_3, s1 || s2 || s3 || s4, header || pk)
+X          = header || pk || pk_A || M                          (for signatures, with SIGN_3)
+```
+
+The data is encrypted and sealed as in section 7, and checked as in section 9, steps 3 to
+7. Passphrase-protected private keys (section 4) use `KDF_KEY_3`.
