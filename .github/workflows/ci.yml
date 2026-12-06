@@ -1,17 +1,176 @@
 name: Checks
-on: [push, pull_request]
+# Runs on every push to main and every pull request, and once a week so new security
+# advisories and longer fuzzing runs are caught even when nothing changes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
+  lint:
+    name: Format, lints and docs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --release --locked
-      - name: The browser lab still builds
-        run: cargo build --release --locked --target wasm32-unknown-unknown -p ropework-web
-      - name: The Python version of the format still matches
-        run: python3 tools/check_spec.py | grep -q "$(grep -o '"[0-9a-f]\{64\}"' crates/ropework-core/src/file.rs | tr -d '"')"
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy for the browser build
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p ropework-web -- -D warnings
+      - name: Docs build without warnings
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: Tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: Linux x86-64 }
+          - { os: ubuntu-24.04-arm, name: Linux ARM64 }
+          - { os: macos-latest, name: macOS ARM64 }
+          - { os: windows-latest, name: Windows x86-64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --release --locked
+      - run: cargo build --release --locked -p ropework-cli
+      - name: Use the command as a person would
+        run: tools/smoke.sh target/release/ropework${{ runner.os == 'Windows' && '.exe' || '' }}
+
+  lab:
+    name: Break-it lab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Break every algorithm and every pair against real files
+        run: |
+          cargo run --release --locked --bin ropework-lab -- README.md | tee lab.txt
+          { echo '### Break-it lab'; echo '```'; cat lab.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q "Survived 10 of 10" lab.txt
+          grep -q "Survived 40 of 45" lab.txt
+
+  msrv:
+    name: Oldest supported Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the version in Cargo.toml
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal && rustup default "$msrv"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
+  browser:
+    name: Browser lab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - run: web/build.sh
+      - name: Run the WebAssembly build in Node
+        run: node web/smoke.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-lab
+          path: web
+          retention-days: 14
+
+  spec:
+    name: Test vectors from a second implementation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Python and OpenSSL rebuild the vectors from SPEC.md
+        run: python3 tools/check_spec.py --check vectors/format-3.txt
+
+  deps:
+    name: Dependencies (${{ matrix.checks }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks: [advisories, bans licenses sources]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check ${{ matrix.checks }}
+
+  fuzz:
+    name: Fuzzing (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: x86-64 }
+          # ARM64 builds take different code paths in dependencies (NEON instead of AVX2);
+          # the sntrup-kem out-of-bounds read only happened there.
+          - { os: ubuntu-24.04-arm, name: ARM64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 600 || 60 }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      # Keep the inputs that found new code paths, so each run starts where the last ended.
+      - uses: actions/cache@v6
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.os }}-
+      - run: cargo fuzz build -O
+      - name: Run each target under AddressSanitizer
+        run: |
+          for target in $(cargo fuzz list); do
+            echo "::group::$target for $SECONDS_PER_TARGET seconds"
+            cargo fuzz run -O "$target" -- -max_total_time="$SECONDS_PER_TARGET"
+            echo "::endgroup::"
+          done
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes-${{ matrix.name }}
+          path: fuzz/artifacts
+
+  passed:
+    # One job to require in branch protection, instead of every job by name.
+    name: All checks passed
+    if: always()
+    needs: [lint, test, lab, msrv, browser, spec, deps, fuzz]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
