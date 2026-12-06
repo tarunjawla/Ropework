@@ -7,9 +7,13 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 
 fn ropework(folder: &Path, arguments: &[&str]) -> Output {
+    ropework_with(folder, "correct horse", arguments)
+}
+
+fn ropework_with(folder: &Path, passphrase: &str, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ropework"))
         .current_dir(folder)
-        .env("ROPEWORK_PASSPHRASE", "correct horse")
+        .env("ROPEWORK_PASSPHRASE", passphrase)
         .args(arguments)
         .output()
         .unwrap()
@@ -155,4 +159,194 @@ fn checks_who_sent_a_file() {
     );
     assert!(fails(folder, &open("eve.pub", "fake.pdf")).contains("expected sender"));
     assert!(!folder.join("fake.pdf").exists());
+}
+
+#[test]
+fn shows_its_name_and_version() {
+    let folder = tempfile::tempdir().unwrap();
+    let version = works(folder.path(), &["--version"]);
+    assert_eq!(
+        version.trim(),
+        format!("ropework {}", env!("CARGO_PKG_VERSION"))
+    );
+    let help = works(folder.path(), &["--help"]);
+    for command in ["keygen", "encrypt", "decrypt", "fingerprint"] {
+        assert!(help.contains(command), "{help}");
+    }
+}
+
+#[test]
+fn a_wrong_passphrase_is_refused() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["encrypt", "contract.pdf", "--to", "ben.pub"]);
+    let output = ropework_with(
+        folder,
+        "wrong horse",
+        &[
+            "decrypt",
+            "contract.pdf.rope",
+            "--key",
+            "ben.key",
+            "--out",
+            "x.pdf",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("wrong passphrase"));
+    assert!(!folder.join("x.pdf").exists());
+}
+
+#[test]
+fn asks_where_to_save_a_file_without_the_rope_ending() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(
+        folder,
+        &[
+            "encrypt",
+            "contract.pdf",
+            "--to",
+            "ben.pub",
+            "--out",
+            "locked.bin",
+        ],
+    );
+    let error = fails(folder, &["decrypt", "locked.bin", "--key", "ben.key"]);
+    assert!(error.contains("--out"), "{error}");
+    works(
+        folder,
+        &[
+            "decrypt",
+            "locked.bin",
+            "--key",
+            "ben.key",
+            "--out",
+            "opened.pdf",
+        ],
+    );
+    assert_eq!(
+        fs::read(folder.join("opened.pdf")).unwrap(),
+        b"the contract"
+    );
+}
+
+#[test]
+fn an_unsigned_file_fails_when_a_sender_is_expected() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["keygen", "--out", "ana", "--no-passphrase"]);
+    works(folder, &["encrypt", "contract.pdf", "--to", "ben.pub"]);
+    let error = fails(
+        folder,
+        &[
+            "decrypt",
+            "contract.pdf.rope",
+            "--key",
+            "ben.key",
+            "--from",
+            "ana.pub",
+            "--out",
+            "opened.pdf",
+        ],
+    );
+    assert!(error.contains("expected sender"), "{error}");
+    assert!(!folder.join("opened.pdf").exists());
+}
+
+#[test]
+fn signs_with_a_passphrase_protected_key() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["keygen", "--out", "ana", "--no-passphrase"]);
+    // ben.key is protected; the passphrase comes from ROPEWORK_PASSPHRASE.
+    works(
+        folder,
+        &[
+            "encrypt",
+            "contract.pdf",
+            "--to",
+            "ana.pub",
+            "--from",
+            "ben.key",
+        ],
+    );
+    let shown = works(
+        folder,
+        &[
+            "decrypt",
+            "contract.pdf.rope",
+            "--key",
+            "ana.key",
+            "--from",
+            "ben.pub",
+            "--out",
+            "opened.pdf",
+        ],
+    );
+    assert!(shown.contains("Signed by the owner of ben.pub"), "{shown}");
+}
+
+#[test]
+fn large_signed_files_round_trip() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["keygen", "--out", "ana", "--no-passphrase"]);
+    let original: Vec<u8> = (0..400_000u32).map(|i| (i * 7 + i / 300) as u8).collect();
+    fs::write(folder.join("big.bin"), &original).unwrap();
+    works(
+        folder,
+        &["encrypt", "big.bin", "--to", "ben.pub", "--from", "ana.key"],
+    );
+    fs::remove_file(folder.join("big.bin")).unwrap();
+    works(
+        folder,
+        &[
+            "decrypt",
+            "big.bin.rope",
+            "--key",
+            "ben.key",
+            "--from",
+            "ana.pub",
+        ],
+    );
+    assert_eq!(fs::read(folder.join("big.bin")).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn encrypted_and_decrypted_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    works(folder, &["encrypt", "contract.pdf", "--to", "ben.pub"]);
+    works(
+        folder,
+        &[
+            "decrypt",
+            "contract.pdf.rope",
+            "--key",
+            "ben.key",
+            "--out",
+            "opened.pdf",
+        ],
+    );
+    for name in ["contract.pdf.rope", "opened.pdf", "ben.key"] {
+        let mode = fs::metadata(folder.join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "{name} is readable by others");
+    }
+}
+
+#[test]
+fn a_damaged_key_file_is_explained() {
+    let folder = folder_with_keys();
+    let folder = folder.path();
+    let mut public = fs::read(folder.join("ben.pub")).unwrap();
+    public.truncate(public.len() / 2);
+    fs::write(folder.join("half.pub"), public).unwrap();
+    let error = fails(folder, &["encrypt", "contract.pdf", "--to", "half.pub"]);
+    assert!(error.contains("not a Ropework key"), "{error}");
 }
