@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +23,9 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Read the passphrase from the first line of this file, instead of asking for it
+    #[arg(long, global = true, value_name = "PATH")]
+    passphrase_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -36,21 +39,24 @@ enum Command {
         #[arg(long)]
         no_passphrase: bool,
     },
-    /// Encrypt a file for someone
+    /// Encrypt a file for one or more people
     Encrypt {
+        /// The file to encrypt, or - to read from standard input
         file: PathBuf,
-        /// The recipient's public key file
-        #[arg(long, value_name = "KEY.pub")]
-        to: PathBuf,
-        /// Your private key file, to sign the file so the recipient can check it's from you
+        /// A recipient's public key file. Repeat it for more recipients, and include your
+        /// own key to be able to open the file yourself
+        #[arg(long, value_name = "KEY.pub", required = true)]
+        to: Vec<PathBuf>,
+        /// Your private key file, to sign the file so the recipients can check it's from you
         #[arg(long, value_name = "KEY.key")]
         from: Option<PathBuf>,
-        /// Where to save the result [default: FILE.rope]
+        /// Where to save the result, or - for standard output [default: FILE.rope]
         #[arg(long)]
         out: Option<PathBuf>,
     },
     /// Open a file that was encrypted for you
     Decrypt {
+        /// The file to decrypt, or - to read from standard input
         file: PathBuf,
         /// Your private key file
         #[arg(long, value_name = "KEY.key")]
@@ -58,7 +64,7 @@ enum Command {
         /// The sender's public key file. Opens the file only if they signed it
         #[arg(long, value_name = "KEY.pub")]
         from: Option<PathBuf>,
-        /// Where to save the result [default: FILE without .rope]
+        /// Where to save the result, or - for standard output [default: FILE without .rope]
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -70,7 +76,8 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    let cli = Cli::parse();
+    match run(cli.command, cli.passphrase_file.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -79,25 +86,42 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<()> {
+/// `-` means standard input or output.
+fn is_std(path: &Path) -> bool {
+    path.as_os_str() == "-"
+}
+
+fn run(command: Command, passphrase_file: Option<&Path>) -> Result<()> {
+    let passphrases = Passphrases(passphrase_file);
     match command {
-        Command::Keygen { out, no_passphrase } => keygen(&out, no_passphrase),
+        Command::Keygen { out, no_passphrase } => keygen(&out, no_passphrase, &passphrases),
         Command::Encrypt {
             file,
             to,
             from,
             out,
         } => {
-            let recipient = read_public_key(&to)?;
-            let out = out.unwrap_or_else(|| with_suffix(&file, ".rope"));
+            let recipients = to
+                .iter()
+                .map(|path| read_public_key(path))
+                .collect::<Result<Vec<_>>>()?;
+            let out = match out {
+                Some(out) => out,
+                None if is_std(&file) => PathBuf::from("-"),
+                None => with_suffix(&file, ".rope"),
+            };
             let input = open(&file)?;
             // Checked early, so nobody types a passphrase for nothing.
             refuse_to_replace(&out)?;
-            let sender = from.as_deref().map(read_secret_key).transpose()?;
+            let sender = from
+                .as_deref()
+                .map(|path| read_secret_key(path, &passphrases))
+                .transpose()?;
+            let recipients: Vec<&PublicKey> = recipients.iter().collect();
             save(&out, |output| {
-                Ok(encrypt_stream(&recipient, sender.as_ref(), input, output)?)
+                Ok(encrypt_stream(&recipients, sender.as_ref(), input, output)?)
             })?;
-            println!("Encrypted: {}", out.display());
+            say(&out, &format!("Encrypted: {}", shown(&out)));
             Ok(())
         }
         Command::Decrypt {
@@ -108,21 +132,22 @@ fn run(command: Command) -> Result<()> {
         } => {
             let out = match out {
                 Some(out) => out,
+                None if is_std(&file) => PathBuf::from("-"),
                 None if file.extension().is_some_and(|e| e == "rope") => file.with_extension(""),
                 None => return Err("choose where to save the result with --out".into()),
             };
             let input = open(&file)?;
             refuse_to_replace(&out)?;
             let sender = from.as_deref().map(read_public_key).transpose()?;
-            let key = read_secret_key(&key)?;
+            let key = read_secret_key(&key, &passphrases)?;
             let signed = save(&out, |output| {
                 Ok(decrypt_stream(&key, sender.as_ref(), input, output)?)
             })?;
-            println!("Decrypted: {}", out.display());
+            say(&out, &format!("Decrypted: {}", shown(&out)));
             match from {
-                Some(from) => println!("Signed by the owner of {}", from.display()),
-                None if signed => println!("Sender not checked. To check, add --from KEY.pub"),
-                None => println!("Not signed, so anyone could have sent it"),
+                Some(from) => say(&out, &format!("Signed by the owner of {}", from.display())),
+                None if signed => say(&out, "Sender not checked. To check, add --from KEY.pub"),
+                None => say(&out, "Not signed, so anyone could have sent it"),
             }
             Ok(())
         }
@@ -133,7 +158,23 @@ fn run(command: Command) -> Result<()> {
     }
 }
 
-fn keygen(name: &Path, no_passphrase: bool) -> Result<()> {
+/// Tell the person what happened, on standard error if the data went to standard output.
+fn say(out: &Path, message: &str) {
+    if is_std(out) {
+        eprintln!("{message}");
+    } else {
+        println!("{message}");
+    }
+}
+
+fn shown(path: &Path) -> String {
+    match is_std(path) {
+        true => "standard output".into(),
+        false => path.display().to_string(),
+    }
+}
+
+fn keygen(name: &Path, no_passphrase: bool, passphrases: &Passphrases) -> Result<()> {
     let (public_path, secret_path) = (with_suffix(name, ".pub"), with_suffix(name, ".key"));
     refuse_to_replace(&public_path)?;
     refuse_to_replace(&secret_path)?;
@@ -142,7 +183,7 @@ fn keygen(name: &Path, no_passphrase: bool) -> Result<()> {
     let secret = if no_passphrase {
         key.to_bytes()?
     } else {
-        Zeroizing::new(key.to_protected_bytes(&new_passphrase()?)?)
+        Zeroizing::new(key.to_protected_bytes(&passphrases.for_new_key()?)?)
     };
     save(&secret_path, |output| Ok(output.write_all(&secret)?))?;
     save(&public_path, |output| {
@@ -155,29 +196,49 @@ fn keygen(name: &Path, no_passphrase: bool) -> Result<()> {
     Ok(())
 }
 
-/// For scripts. Otherwise the passphrase is typed in, and never shown.
-fn passphrase_from_environment() -> Option<Zeroizing<String>> {
-    std::env::var("ROPEWORK_PASSPHRASE")
-        .ok()
-        .map(Zeroizing::new)
-}
+/// Where passphrases come from: `--passphrase-file`, then the `ROPEWORK_PASSPHRASE`
+/// environment variable, then the keyboard, where they are never shown.
+///
+/// Other programs run by the same user can often read environment variables, so the
+/// variable is meant for tests. A file readable only by its owner is safer for scripts.
+struct Passphrases<'a>(Option<&'a Path>);
 
-fn new_passphrase() -> Result<Zeroizing<String>> {
-    let passphrase = match passphrase_from_environment() {
-        Some(passphrase) => passphrase,
-        None => {
-            let first = Zeroizing::new(rpassword::prompt_password("New passphrase: ")?);
-            let second = Zeroizing::new(rpassword::prompt_password("Type it again: ")?);
-            if first != second {
-                return Err("the passphrases don't match".into());
-            }
-            first
+impl Passphrases<'_> {
+    fn given(&self) -> Result<Option<Zeroizing<String>>> {
+        if let Some(path) = self.0 {
+            let text = Zeroizing::new(fs::read_to_string(path).map_err(|e| describe(path, e))?);
+            let line = text.lines().next().unwrap_or_default();
+            return Ok(Some(Zeroizing::new(line.to_string())));
         }
-    };
-    if passphrase.is_empty() {
-        return Err("the passphrase is empty. To save without one, use --no-passphrase".into());
+        Ok(std::env::var("ROPEWORK_PASSPHRASE")
+            .ok()
+            .map(Zeroizing::new))
     }
-    Ok(passphrase)
+
+    fn for_new_key(&self) -> Result<Zeroizing<String>> {
+        let passphrase = match self.given()? {
+            Some(passphrase) => passphrase,
+            None => {
+                let first = Zeroizing::new(rpassword::prompt_password("New passphrase: ")?);
+                let second = Zeroizing::new(rpassword::prompt_password("Type it again: ")?);
+                if first != second {
+                    return Err("the passphrases don't match".into());
+                }
+                first
+            }
+        };
+        if passphrase.is_empty() {
+            return Err("the passphrase is empty. To save without one, use --no-passphrase".into());
+        }
+        Ok(passphrase)
+    }
+
+    fn for_existing_key(&self) -> Result<Zeroizing<String>> {
+        match self.given()? {
+            Some(passphrase) => Ok(passphrase),
+            None => Ok(Zeroizing::new(rpassword::prompt_password("Passphrase: ")?)),
+        }
+    }
 }
 
 fn read_public_key(path: &Path) -> Result<PublicKey> {
@@ -185,32 +246,46 @@ fn read_public_key(path: &Path) -> Result<PublicKey> {
     PublicKey::from_bytes(&bytes).map_err(|e| describe(path, e))
 }
 
-fn read_secret_key(path: &Path) -> Result<SecretKey> {
+fn read_secret_key(path: &Path, passphrases: &Passphrases) -> Result<SecretKey> {
     let bytes = Zeroizing::new(fs::read(path).map_err(|e| describe(path, e))?);
     if !SecretKey::is_protected(&bytes) {
         return SecretKey::from_bytes(&bytes).map_err(|e| describe(path, e));
     }
-    let passphrase = match passphrase_from_environment() {
-        Some(passphrase) => passphrase,
-        None => Zeroizing::new(rpassword::prompt_password("Passphrase: ")?),
-    };
-    Ok(SecretKey::from_protected_bytes(&bytes, &passphrase)?)
+    Ok(SecretKey::from_protected_bytes(
+        &bytes,
+        &passphrases.for_existing_key()?,
+    )?)
 }
 
-fn open(path: &Path) -> Result<BufReader<File>> {
+fn open(path: &Path) -> Result<Box<dyn Read>> {
+    if is_std(path) {
+        return Ok(Box::new(std::io::stdin().lock()));
+    }
     let file = File::open(path).map_err(|e| describe(path, e))?;
     if file.metadata()?.is_dir() {
         return Err(describe(path, "this is a folder, not a file"));
     }
-    Ok(BufReader::new(file))
+    Ok(Box::new(BufReader::new(file)))
 }
 
 /// Write to a temporary file, and give it its real name only if everything worked.
 /// This keeps a damaged or cut-off file from ever appearing as a finished result.
-fn save<T>(
-    path: &Path,
-    write: impl FnOnce(&mut BufWriter<&mut NamedTempFile>) -> Result<T>,
-) -> Result<T> {
+///
+/// Standard output can't be taken back, so it gets data as soon as it is checked; if
+/// anything fails later, the person is told to throw away what they received.
+fn save<T>(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
+    if is_std(path) {
+        let stdout = std::io::stdout();
+        if stdout.is_terminal() {
+            return Err("won't write encrypted or binary data to the terminal; use --out".into());
+        }
+        let mut output = BufWriter::new(stdout.lock());
+        let result = write(&mut output).map_err(|error| {
+            format!("{error}. Throw away what was written to standard output: it is incomplete")
+        })?;
+        output.flush()?;
+        return Ok(result);
+    }
     refuse_to_replace(path)?;
     let folder = path
         .parent()
@@ -229,6 +304,9 @@ fn save<T>(
 }
 
 fn refuse_to_replace(path: &Path) -> Result<()> {
+    if is_std(path) {
+        return Ok(());
+    }
     match path.try_exists()? {
         true => Err(describe(path, "already exists, and won't be replaced")),
         false => Ok(()),
