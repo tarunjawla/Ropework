@@ -1,7 +1,9 @@
 # Security
 
 Ropework is an experiment. It has a written security argument, in
-[docs/proof.md](docs/proof.md), but no independent audit and no machine-checked proof.
+[docs/proof.md](docs/proof.md), and a symbolic model of its key combiner checked by the
+Tamarin prover ([proofs](proofs)), but no independent audit. The material for an audit is
+in [docs/audit](docs/audit).
 
 See section 10 of [SPEC.md](SPEC.md) for known limits. Side-channel protection, such as
 resistance to timing attacks, depends on the libraries used. The HQC and NTRU Prime
@@ -9,6 +11,17 @@ libraries are release candidates. The web lab uses a different RSA library with 
 timing protection, which doesn't matter there because its keys are thrown away.
 
 ## Found so far
+
+- **December 2026: sntrup-kem 0.1.0-rc.0 reduces mod q wrongly for sntrup1277.** Found by
+  a second implementation of NTRU Prime written from the specification
+  ([tools/check_ntru.py](tools/check_ntru.py)). One of the library's reduction constants
+  is 34064 where it should be 34070, so -3939 mod q comes out as 3940. About 15% of
+  NTRU Prime keys and ciphertexts therefore differ from the specification. Ropework's
+  files are not affected, because the sender and the recipient use the same library, and
+  this is not a known weakness. But a fixed library would not open about one file in seven
+  that the current one made. So Ropework pins this exact version until it can keep the old
+  one for opening existing files. Details:
+  [docs/audit/ntru-prime-reduction.md](docs/audit/ntru-prime-reduction.md).
 
 - **December 2026: out-of-bounds read in sntrup-kem 0.1.0-rc.0 on ARM64.** Found by the
   `open_file` fuzzer under AddressSanitizer. The NEON polynomial multiply loads 8 bytes
