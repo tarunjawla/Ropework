@@ -15,8 +15,9 @@ has more than one strand, so cutting one doesn't break it.
 
 ```mermaid
 flowchart TD
-    PK["Recipient's public key"] --> A["ML-KEM-1024"] & B["HQC-5"] & C["RSA-3072"] & N["NTRU Prime"]
-    A & B & C & N -->|1 secret each| D["Mix with SHA-2 and SHA-3"]
+    PK["Each recipient's public key"] --> A["ML-KEM-1024"] & B["HQC-5"] & C["RSA-3072"] & N["NTRU Prime"]
+    A & B & C & N -->|1 secret each| W["Mix with SHA-2 and SHA-3"]
+    W -->|their copy of the file key| D["Mix the file key and header with SHA-2 and SHA-3"]
     D -->|2 keys| E["Encrypt with AES-256 and ChaCha20"]
     D -->|2 keys| F["Seal with SHA-2 and SHA-3"]
     M["Your file"] --> S["Sign with ML-DSA and SLH-DSA (optional)"] --> E
@@ -24,8 +25,9 @@ flowchart TD
     F --> O["Encrypted file"]
 ```
 
-1. **Share the key.** Four algorithms, each based on different math, deliver one secret each.
-2. **Derive keys.** Two hash families mix the secrets into four keys.
+1. **Share the key.** A random file key is sent to each recipient. Four algorithms, each
+   based on different math, deliver one secret each, and all four protect that copy.
+2. **Derive keys.** Two hash families mix the file key and the whole header into four keys.
 3. **Encrypt data.** Two ciphers scramble each 64 KiB block, each with its own key.
 4. **Detect tampering.** Two seals protect each block. Both must match before it's opened.
 5. **Prove the sender.** Two signatures, inside the encryption, show who sent the file.
@@ -93,6 +95,33 @@ ropework encrypt report.pdf --to ben.pub --from ana.key
 ropework decrypt report.pdf.rope --key ben.key --from ana.pub
 ```
 
+A file can have up to 255 recipients, and each opens it with their own key. Add your own
+public key to be able to open what you sent:
+
+```bash
+ropework encrypt report.pdf --to ben.pub --to cleo.pub --to ana.pub
+```
+
+Every recipient can read the file, so any of them could change it for the others. Sign
+files sent to several people, so each recipient can check the contents are yours.
+
+Use `-` to read from standard input or write to standard output, for example in backups:
+
+```bash
+tar -cz photos | ropework encrypt - --to ben.pub > photos.tar.gz.rope
+ropework decrypt photos.tar.gz.rope --key ben.key --out - | tar -xz
+```
+
+Data written to standard output can't be taken back. Each block is checked before it is
+written, but if the end of a file is missing or a signature fails, the command exits with
+an error, and you should throw away what it wrote.
+
+Scripts can give the passphrase with `--passphrase-file`, reading the first line of a file
+that only you can read. Avoid the `ROPEWORK_PASSPHRASE` environment variable outside tests:
+other programs run by the same user can often read it.
+
+Files from Ropework 0.3 still open.
+
 ## Speed
 
 Measured with a 1 GiB file on one Apple M4 core:
@@ -103,18 +132,21 @@ Measured with a 1 GiB file on one Apple M4 core:
 | Decrypt | 480 MB/s |
 
 The design estimated 535 MB/s. The command used about 3 MB of memory for the same file size.
-Signing adds about 0.15 seconds per file. Each file grows by about 18 KB, plus 64 bytes per
-64 KiB block, plus 34 KB if signed. To measure your own computer, run
+Signing adds about 0.15 seconds per file. Each file grows by about 18 KB per recipient,
+plus 64 bytes per 64 KiB block, plus 34 KB if signed. To measure your own computer, run
 `cargo run --release --example speed`.
 
 ## Use it in Rust
 
 ```rust
-use ropework_core::{SecretKey, decrypt, encrypt};
+use ropework_core::{SecretKey, decrypt, encrypt, encrypt_stream};
 
 let ben = SecretKey::generate()?;
 let locked = encrypt(&ben.public_key(), b"the contract")?;
 let opened = decrypt(&ben, &locked)?;
+
+// Several recipients, signed by Ana, without loading the file into memory:
+encrypt_stream(&[&ben.public_key(), &cleo.public_key()], Some(&ana), input, output)?;
 ```
 
 ## How it's tested
@@ -126,9 +158,13 @@ let opened = decrypt(&ben, &locked)?;
   none may cause a crash.
 - Signed files must open only with the real sender's public key.
 - ML-KEM and HQC are checked against official test data.
-- [Test vectors](vectors/format-3.txt) are published, and two implementations must match
-  them: the Rust code and [a second version in Python](tools/check_spec.py), written from
-  the spec using OpenSSL.
+- [Test vectors](vectors) are published for the current format and the one before, and two
+  implementations must match them: the Rust code and
+  [a second version in Python](tools/check_spec.py), written from the spec using OpenSSL.
+- Real files made by Ropework 0.3 are kept, and must still open.
+- [Timing tests](crates/ropework-core/src/timing.rs) time thousands of decapsulations by
+  each KEM, of valid and damaged ciphertexts in random order, and fail if the time depends
+  on the input (Welch's t-test, as in dudect).
 - [Fuzzers](fuzz) feed random files, signed files and keys to the library under
   AddressSanitizer, on x86-64 and ARM64.
 - The command is run as a person would use it, by [a smoke test](tools/smoke.sh), on Linux,
@@ -143,7 +179,7 @@ and the browser build. To run the main checks yourself:
 
 ```sh
 cargo test --workspace --release
-python3 tools/check_spec.py --check vectors/format-3.txt
+python3 tools/check_spec.py --check vectors/format-4.txt vectors/format-3.txt
 cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 ```
 
@@ -171,6 +207,8 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 - [x] **Phase 3:** security argument, NTRU Prime, signatures and web lab
 - [x] **Phase 4:** review readiness: test vectors, fuzzing, checks on four systems, and
   the first fix fuzzing found (see [SECURITY.md](SECURITY.md))
+- [x] **Phase 5:** files for several recipients (format 4), pipes, passphrase files,
+  hedged signatures, constant-time RSA fallback, timing tests, and release provenance
 - [ ] **Next:** public review, and fixes for what it finds
 
 ## Found a problem?
