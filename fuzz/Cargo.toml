@@ -1,0 +1,36 @@
+[package]
+name = "ropework-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+ropework-core = { path = "../crates/ropework-core" }
+
+# Kept out of the main workspace: fuzzing needs nightly Rust.
+[workspace]
+
+[[bin]]
+name = "open_file"
+path = "fuzz_targets/open_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_signed_file"
+path = "fuzz_targets/open_signed_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_keys"
+path = "fuzz_targets/read_keys.rs"
+test = false
+doc = false
+bench = false
