@@ -1,0 +1,165 @@
+theory RopeworkCombiner
+begin
+
+/*
+ * Ropework format 4: how a stanza hands a file key to one recipient (SPEC.md sections 5
+ * and 6), modelled for the Tamarin prover.
+ *
+ *   s  = s1 || s2 || s3 || s4        one secret from each KEM
+ *   c  = c1 || c2 || c3 || c4        their ciphertexts
+ *   T  = PREFIX || c || pk
+ *   wj = HMAC-SHA-512(WRAP_KEY, j || s || T)[..32]  XOR  HMAC-SHA3-256(WRAP_KEY, j || s || T)
+ *   W  = F XOR w1
+ *   V  = HMAC-SHA-512(w3, x)[..32] || HMAC-SHA3-256(w4, x),   x = 0 || 1 || W
+ *
+ * Breaking an algorithm gives the attacker everything it protects:
+ *
+ *   - A broken KEM gives up the private key of every recipient, so the attacker can
+ *     decapsulate any ciphertext.
+ *   - A broken hash family gives the attacker the output of every HMAC computed with it,
+ *     by anyone, without knowing the input. This is stronger than knowing how to compute
+ *     the function, which the attacker can always do here on inputs they know.
+ *
+ * What the model leaves out is in proofs/README.md.
+ */
+
+builtins: xor
+
+functions:
+  pk1/1, enc1/2, dec1/2,   // ML-KEM-1024
+  pk2/1, enc2/2, dec2/2,   // HQC-5
+  pk3/1, enc3/2, dec3/2,   // RSA-3072 with OAEP
+  pk4/1, enc4/2, dec4/2,   // Streamlined NTRU Prime sntrup1277
+  sha2/2,                  // HMAC-SHA-512 cut to 32 bytes: key, message
+  sha3/2                   // HMAC-SHA3-256: key, message
+
+equations:
+  dec1(enc1(m, pk1(k)), k) = m,
+  dec2(enc2(m, pk2(k)), k) = m,
+  dec3(enc3(m, pk3(k)), k) = m,
+  dec4(enc4(m, pk4(k)), k) = m
+
+/* A decapsulation of a ciphertext the attacker made up is the term dec_i(c, k), which no
+ * one can compute without k. That matches implicit rejection: ML-KEM, HQC and NTRU Prime
+ * return an unrelated secret, and Ropework gives RSA fresh random bytes (SPEC section 9). */
+
+
+// A recipient's key: one private key for each KEM.
+
+rule Make_key:
+  let pk = <pk1(~k1), pk2(~k2), pk3(~k3), pk4(~k4)> in
+  [ Fr(~k1), Fr(~k2), Fr(~k3), Fr(~k4) ]
+  --[ Key(pk) ]->
+  [ !Private(pk, ~k1, ~k2, ~k3, ~k4), !Public(pk),
+    !Kem1(~k1), !Kem2(~k2), !Kem3(~k3), !Kem4(~k4), Out(pk) ]
+
+
+// Breaking algorithms. The attacker may use any of these, at any time, in any number.
+
+rule Break_ML_KEM: [ !Kem1(k) ] --[ Broken('ML-KEM') ]-> [ Out(k) ]
+rule Break_HQC:    [ !Kem2(k) ] --[ Broken('HQC') ]->    [ Out(k) ]
+rule Break_RSA:    [ !Kem3(k) ] --[ Broken('RSA') ]->    [ Out(k) ]
+rule Break_NTRU:   [ !Kem4(k) ] --[ Broken('NTRU') ]->   [ Out(k) ]
+
+rule Break_SHA_2:  [ !Sha2(v) ] --[ Broken('SHA-2') ]->  [ Out(v) ]
+rule Break_SHA_3:  [ !Sha3(v) ] --[ Broken('SHA-3') ]->  [ Out(v) ]
+
+
+// The sender makes a file key F and a stanza for one recipient.
+
+rule Send:
+  let c  = <enc1(~s1, p1), enc2(~s2, p2), enc3(~s3, p3), enc4(~s4, p4)>
+      pk = <p1, p2, p3, p4>
+      s  = <~s1, ~s2, ~s3, ~s4>
+      T  = <'ROPEWORK4', c, pk>
+      w1 = sha2('wrap', <'1', s, T>) XOR sha3('wrap', <'1', s, T>)
+      w3 = sha2('wrap', <'3', s, T>) XOR sha3('wrap', <'3', s, T>)
+      w4 = sha2('wrap', <'4', s, T>) XOR sha3('wrap', <'4', s, T>)
+      W  = ~F XOR w1
+      x  = <'0', '1', W>
+  in
+  [ !Public(pk), Fr(~F), Fr(~s1), Fr(~s2), Fr(~s3), Fr(~s4) ]
+  --[ Sent(~F, pk, c) ]->
+  [ Out(<c, W, <sha2(w3, x), sha3(w4, x)>>),
+    !Sha2(sha2('wrap', <'1', s, T>)), !Sha3(sha3('wrap', <'1', s, T>)),
+    !Sha2(sha2('wrap', <'3', s, T>)), !Sha3(sha3('wrap', <'3', s, T>)),
+    !Sha2(sha2('wrap', <'4', s, T>)), !Sha3(sha3('wrap', <'4', s, T>)) ]
+
+
+// The recipient opens any stanza it is given, and accepts F if V matches.
+
+rule Receive:
+  let pk = <pk1(k1), pk2(k2), pk3(k3), pk4(k4)>
+      c  = <c1, c2, c3, c4>
+      s  = <dec1(c1, k1), dec2(c2, k2), dec3(c3, k3), dec4(c4, k4)>
+      T  = <'ROPEWORK4', c, pk>
+      w1 = sha2('wrap', <'1', s, T>) XOR sha3('wrap', <'1', s, T>)
+      w3 = sha2('wrap', <'3', s, T>) XOR sha3('wrap', <'3', s, T>)
+      w4 = sha2('wrap', <'4', s, T>) XOR sha3('wrap', <'4', s, T>)
+      x  = <'0', '1', W>
+  in
+  [ !Private(pk, k1, k2, k3, k4), In(<c, W, <v2, v3>>) ]
+  --[ Equal(v2, sha2(w3, x)), Equal(v3, sha3(w4, x)), Accepted(W XOR w1, pk, c) ]->
+  [ ]
+
+/* The recipient computes these HMACs for every stanza it is given, whether or not it then
+ * accepts it, so a broken hash family leaks them all. */
+rule Receive_hashes:
+  let pk = <pk1(k1), pk2(k2), pk3(k3), pk4(k4)>
+      c  = <c1, c2, c3, c4>
+      s  = <dec1(c1, k1), dec2(c2, k2), dec3(c3, k3), dec4(c4, k4)>
+      T  = <'ROPEWORK4', c, pk>
+  in
+  [ !Private(pk, k1, k2, k3, k4), In(c) ]
+  -->
+  [ !Sha2(sha2('wrap', <'1', s, T>)), !Sha3(sha3('wrap', <'1', s, T>)),
+    !Sha2(sha2('wrap', <'3', s, T>)), !Sha3(sha3('wrap', <'3', s, T>)),
+    !Sha2(sha2('wrap', <'4', s, T>)), !Sha3(sha3('wrap', <'4', s, T>)) ]
+
+
+restriction equal:
+  "All a b #i. Equal(a, b) @ i ==> a = b"
+
+
+// The model works: an honest stanza opens, and each fatal combination of breaks is fatal.
+
+lemma stanza_opens:
+  exists-trace
+  "Ex F pk c #i #j. Sent(F, pk, c) @ i & Accepted(F, pk, c) @ j
+     & not (Ex x #k. Broken(x) @ k)"
+
+lemma all_four_kems_broken_reveals_the_key:
+  exists-trace
+  "Ex F pk c #i #j. Sent(F, pk, c) @ i & K(F) @ j
+     & not (Ex #k. Broken('SHA-2') @ k) & not (Ex #k. Broken('SHA-3') @ k)"
+
+lemma both_hashes_broken_reveal_the_key:
+  exists-trace
+  "Ex F pk c #i #j. Sent(F, pk, c) @ i & K(F) @ j
+     & not (Ex #k. Broken('ML-KEM') @ k) & not (Ex #k. Broken('HQC') @ k)
+     & not (Ex #k. Broken('RSA') @ k) & not (Ex #k. Broken('NTRU') @ k)"
+
+
+// The claims.
+
+/* The file key stays secret unless all four KEMs are broken, or both hash families are.
+ * Breaking SHA-3 also breaks ML-KEM and HQC, and breaking SHA-2 also breaks RSA and NTRU
+ * Prime; the attacker here may break any of those anyway, so those cases are covered. */
+lemma file_key_secret [reuse]:
+  "All F pk c #i. Sent(F, pk, c) @ i ==>
+     not (Ex #j. K(F) @ j)
+     | (Ex #a #b #d #e. Broken('ML-KEM') @ a & Broken('HQC') @ b
+                      & Broken('RSA') @ d & Broken('NTRU') @ e)
+     | (Ex #a #b. Broken('SHA-2') @ a & Broken('SHA-3') @ b)"
+
+/* An attacker can't change the W or V of an honest stanza, which still holds the honest
+ * sender's ciphertexts for the same recipient, so that it delivers a different file key.
+ * Under the same conditions as above. */
+lemma stanza_cannot_be_changed:
+  "All key key2 pk c #i #j. Sent(key, pk, c) @ i & Accepted(key2, pk, c) @ j ==>
+     (key = key2)
+     | (Ex #a #b #d #e. Broken('ML-KEM') @ a & Broken('HQC') @ b
+                      & Broken('RSA') @ d & Broken('NTRU') @ e)
+     | (Ex #a #b. Broken('SHA-2') @ a & Broken('SHA-3') @ b)"
+
+end
