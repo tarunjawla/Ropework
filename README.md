@@ -275,7 +275,8 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 ## Found a problem?
 
 Please [open an issue](https://github.com/tarunjawla/Ropework/issues/new/choose). Flaws in
-the design or the proof are as welcome as bugs in the code.
+the design or the proof are as welcome as bugs in the code. To report a vulnerability
+privately, use [private vulnerability reporting](https://github.com/tarunjawla/Ropework/security/advisories/new).
 
 ## License
 
