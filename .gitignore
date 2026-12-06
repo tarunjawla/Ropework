@@ -1,4 +1,6 @@
 target/
 .DS_Store
 *.key
+# A throwaway key made only to test that files from Ropework 0.3 still open.
+!crates/ropework-core/tests/v3/ben.key
 web/pkg/
