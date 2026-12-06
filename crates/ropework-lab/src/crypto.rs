@@ -11,9 +11,15 @@ use sha3::Sha3_256;
 
 pub type Key = [u8; 32];
 
-/// Lengths, in bytes.
-pub const PREFIX: usize = 10;
-pub const HEADER: usize = 18231;
+/// Format 4, SPEC section 3.
+pub const PREFIX: &[u8] = b"ROPEWORK\x00\x04";
+pub const WRAP_LABEL: &[u8; 32] = b"Ropework format 4: wrap file key";
+pub const DATA_LABEL: &[u8; 32] = b"Ropework format 4: file data key";
+
+/// Lengths, in bytes. The lab's files have one recipient.
+pub const START: usize = PREFIX.len() + 2;
+pub const CIPHERTEXTS: usize = 1568 + 14421 + 384 + 1847;
+pub const HEADER: usize = START + CIPHERTEXTS + 32 + SEAL;
 pub const SEAL: usize = 64;
 pub const ML_DSA: usize = 4627;
 pub const SIGNATURES: usize = ML_DSA + 29792;
@@ -36,9 +42,24 @@ pub fn xor(a: &Key, b: &Key) -> Key {
 }
 
 /// One hash family's half of the four keys (SPEC section 6).
-pub fn key_halves(hmac: fn(&[u8], &[u8]) -> Key, input: &[u8]) -> [Key; 4] {
-    let label = b"Ropework format 3 key derivation";
+pub fn key_halves(hmac: fn(&[u8], &[u8]) -> Key, label: &[u8; 32], input: &[u8]) -> [Key; 4] {
     [1, 2, 3, 4].map(|number| hmac(label, &[&[number], input].concat()))
+}
+
+/// What the wrap keys are made from: the four secrets, then the stanza's transcript.
+pub fn wrap_input(secrets: &[u8], header: &[u8], public_key: &[u8]) -> Vec<u8> {
+    [
+        secrets,
+        PREFIX,
+        &header[START..START + CIPHERTEXTS],
+        public_key,
+    ]
+    .concat()
+}
+
+/// The file key, encrypted, from a one-recipient header.
+pub fn wrapped_file_key(header: &[u8]) -> &[u8] {
+    &header[START + CIPHERTEXTS..START + CIPHERTEXTS + 32]
 }
 
 /// The AES keystream for block 0.
