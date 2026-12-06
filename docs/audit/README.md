@@ -129,6 +129,8 @@ See SPEC section 10 and SECURITY.md. The main ones:
 
 ## 8. Contact
 
-Open an issue (see [SECURITY.md](../../SECURITY.md)). GitHub's private vulnerability
-reporting is not turned on for the repository yet. It should be before a paid audit
-starts, so that findings can be fixed before they are published.
+Report findings privately with GitHub's private vulnerability reporting, which is turned
+on for the repository:
+[report a vulnerability](https://github.com/tarunjawla/Ropework/security/advisories/new).
+Findings can then be fixed before they are published. Questions that aren't findings can
+go in an issue (see [SECURITY.md](../../SECURITY.md)).
