@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+description = "Experimental hybrid post-quantum file encryption: four KEMs, two ciphers and two signatures, so breaking one algorithm isn't enough"
+readme = "../../README.md"
+keywords = ["encryption", "post-quantum", "ml-kem", "hybrid", "cryptography"]
+categories = ["cryptography"]
 
 [dependencies]
 aes = "0.9.4"
