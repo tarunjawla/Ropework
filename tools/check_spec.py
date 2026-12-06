@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Second implementation of SPEC.md sections 5 to 8, using Python and OpenSSL.
 
-Builds files, keys and a signing summary from fixed inputs, and prints one line per
-test vector. `vectors/format-3.txt` holds the expected values, and the Rust tests check
-the same file, so the two implementations can't drift apart.
+Builds files, keys and signing summaries from fixed inputs, for format 4 and for format 3
+(which Ropework still opens), and prints one line per test vector. `vectors/format-4.txt`
+and `vectors/format-3.txt` hold the expected values, and the Rust tests check the same
+files, so the two implementations can't drift apart.
 
-    python3 tools/check_spec.py                              # print the vectors
-    python3 tools/check_spec.py --check vectors/format-3.txt # compare, exit 1 on a mismatch
+    python3 tools/check_spec.py 4                     # print the format 4 vectors
+    python3 tools/check_spec.py --check vectors/*.txt # compare, exit 1 on a mismatch
 
 The four KEMs and two signature schemes are replaced by fixed bytes here; they have their
 own official test data (crates/ropework-core/tests/official_vectors.rs).
@@ -22,6 +23,10 @@ OPENSSL = shutil.which("openssl", path="/opt/homebrew/opt/openssl@3/bin:/usr/loc
 PREFIX = b"ROPEWORK\x00\x03"
 KDF_KEY = b"Ropework format 3 key derivation"
 SIGN_LABEL = b"Ropework format 3 file signature"
+PREFIX_4 = b"ROPEWORK\x00\x04"
+WRAP_KEY = b"Ropework format 4: wrap file key"
+DATA_KEY = b"Ropework format 4: file data key"
+SIGN_LABEL_4 = b"Ropework format 4 file signature"
 BLOCK = 65536
 PUBLIC_LEN = 13912
 
@@ -59,17 +64,21 @@ def header(signed):
     return PREFIX + bytes([signed]) + CIPHERTEXTS
 
 
+def kdf(label, secrets, transcript):
+    """SPEC section 6: four 32-byte keys, each from both hash families."""
+    message = lambda j: bytes([j]) + secrets + transcript  # noqa: E731
+    return [xor(mac("sha512", label, message(j)), mac("sha3_256", label, message(j))) for j in (1, 2, 3, 4)]
+
+
 def derive(head):
-    """SPEC section 6."""
-    message = lambda j: bytes([j]) + SECRETS + head + RECIPIENT  # noqa: E731
-    return [xor(mac("sha512", KDF_KEY, message(j)), mac("sha3_256", KDF_KEY, message(j))) for j in (1, 2, 3, 4)]
+    """Format 3, SPEC appendix A."""
+    return kdf(KDF_KEY, SECRETS, head + RECIPIENT)
 
 
-def encrypt(data, signed=0):
-    """SPEC section 7. Returns the whole file."""
-    head = header(signed)
-    k1, k2, k3, k4 = derive(head)
-    out = head
+def seal_blocks(keys, data):
+    """SPEC section 7: encrypt and seal data in blocks. Returns the blocks and seals."""
+    k1, k2, k3, k4 = keys
+    out = b""
     blocks = [data[i : i + BLOCK] for i in range(0, len(data), BLOCK)] or [b""]
     for i, m in enumerate(blocks):
         number = i.to_bytes(8, "big")
@@ -81,13 +90,78 @@ def encrypt(data, signed=0):
     return out
 
 
+def encrypt(data, signed=0):
+    """Format 3. Returns the whole file."""
+    head = header(signed)
+    return head + seal_blocks(derive(head), data)
+
+
+# Format 4: a random file key, shared with each recipient in a stanza.
+FILE_KEY = pattern(32, 9)
+RECIPIENTS = [
+    # (KEM secrets, KEM ciphertexts, public key)
+    (SECRETS, CIPHERTEXTS, RECIPIENT),
+    (
+        b"\x05" * 32 + b"\x06" * 32 + b"\x07" * 32 + b"\x08" * 32,
+        pattern(1568, 12) + pattern(14421, 13) + pattern(384, 14) + pattern(1847, 16),
+        pattern(PUBLIC_LEN, 11),
+    ),
+]
+
+
+def wrap_keys(which):
+    secrets, ciphertexts, public = RECIPIENTS[which]
+    return kdf(WRAP_KEY, secrets, PREFIX_4 + ciphertexts + public)
+
+
+def stanza(which):
+    """SPEC section 5: the ciphertexts, the file key XORed with w1, and its seal."""
+    w1, _, w3, w4 = wrap_keys(which)
+    wrapped = xor(FILE_KEY, w1)
+    x = bytes(8) + b"\x01" + wrapped
+    return RECIPIENTS[which][1] + wrapped + mac("sha512", w3, x) + mac("sha3_256", w4, x)
+
+
+def header_4(signed, recipients=1):
+    return PREFIX_4 + bytes([signed, recipients]) + b"".join(stanza(i) for i in range(recipients))
+
+
+def encrypt_4(data, signed=0, recipients=1):
+    head = header_4(signed, recipients)
+    return head + seal_blocks(kdf(DATA_KEY, FILE_KEY, head), data)
+
+
 def summary(message):
     """SPEC section 8: what both signature schemes sign."""
     x = header(1) + RECIPIENT + SENDER + message
     return SIGN_LABEL + hashlib.sha512(x).digest() + hashlib.sha3_512(x).digest()
 
 
-def vectors():
+def summary_4(message):
+    x = header_4(1) + SENDER + message
+    return SIGN_LABEL_4 + hashlib.sha512(x).digest() + hashlib.sha3_512(x).digest()
+
+
+def vectors_4():
+    sha256 = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
+    out = {}
+    for j, key in enumerate(wrap_keys(0), start=1):
+        out[f"wrap-key-{j}"] = key.hex()
+    out["wrapped-file-key"] = stanza(0)[len(CIPHERTEXTS) :].hex()
+    for j, key in enumerate(kdf(DATA_KEY, FILE_KEY, header_4(0)), start=1):
+        out[f"data-key-{j}"] = key.hex()
+    out["file-empty"] = sha256(encrypt_4(b""))
+    out["file-one-byte"] = sha256(encrypt_4(pattern(1, 5)))
+    out["file-one-block"] = sha256(encrypt_4(pattern(BLOCK, 5)))
+    out["file-block-and-a-bit"] = sha256(encrypt_4(pattern(BLOCK + 1000, 5)))
+    out["file-three-blocks"] = sha256(encrypt_4(pattern(2 * BLOCK + 7, 5)))
+    out["file-signed-flag"] = sha256(encrypt_4(pattern(1000, 5), signed=1))
+    out["file-two-recipients"] = sha256(encrypt_4(pattern(1000, 5), recipients=2))
+    out["summary"] = summary_4(pattern(100, 8)).hex()
+    return out
+
+
+def vectors_3():
     sha256 = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
     out = {}
     for j, key in enumerate(derive(header(0)), start=1):
@@ -112,16 +186,27 @@ def read(path):
     return expected
 
 
+VERSIONS = {"3": vectors_3, "4": vectors_4}
+
+
+def check(path):
+    """Compare one vector file, named format-N.txt, with what this version computes."""
+    version = path.rsplit("format-", 1)[-1].split(".")[0]
+    found = VERSIONS[version]()
+    expected = read(path)
+    wrong = [name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name)]
+    for name in sorted(wrong):
+        print(f"MISMATCH {name}\n  expected {expected.get(name)}\n  found    {found.get(name)}")
+    print(f"{path}: {len(found) - len(wrong)} of {len(found)} vectors match")
+    return not wrong
+
+
 def main():
-    found = vectors()
-    if len(sys.argv) == 3 and sys.argv[1] == "--check":
-        expected = read(sys.argv[2])
-        wrong = [name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name)]
-        for name in sorted(wrong):
-            print(f"MISMATCH {name}\n  expected {expected.get(name)}\n  found    {found.get(name)}")
-        print(f"{len(found) - len(wrong)} of {len(found)} vectors match")
-        return 1 if wrong else 0
-    for name, value in found.items():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--check":
+        results = [check(path) for path in sys.argv[2:]]
+        return 0 if all(results) else 1
+    version = sys.argv[1] if len(sys.argv) == 2 else "4"
+    for name, value in VERSIONS[version]().items():
         print(f"{name:<22} {value}")
     return 0
 
