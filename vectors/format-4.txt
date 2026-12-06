@@ -1,0 +1,40 @@
+# Test vectors for Ropework format 4 (SPEC.md sections 5 to 8).
+#
+# Fixed inputs, so another implementation can reproduce every line:
+#   pattern(n, start)  = bytes (start + 7*i + i/256) mod 256, for i = 0 .. n-1 (integer division)
+#   F                  = pattern(32, 9), the file key
+#   recipient 1        secrets s = 32 bytes of 0x01, then 0x02, 0x03 and 0x04
+#                      ciphertexts c1..c4 = pattern(1568, 2), pattern(14421, 3), pattern(384, 4), pattern(1847, 6)
+#                      public key pk = pattern(13912, 1)
+#   recipient 2        secrets s = 32 bytes of 0x05, then 0x06, 0x07 and 0x08
+#                      ciphertexts c1..c4 = pattern(1568, 12), pattern(14421, 13), pattern(384, 14), pattern(1847, 16)
+#                      public key pk = pattern(13912, 11)
+#   sender key pk_A    = pattern(13912, 7)
+#   header             = PREFIX || u8(signed) || u8(n) || stanza 1 [|| stanza 2], one recipient
+#                        and signed = 0 unless named
+#
+# wrap-key-1 .. 4    w1 .. w4 from SPEC section 5 for recipient 1, in hex
+# wrapped-file-key   the last 96 bytes of recipient 1's stanza: F ^ w1, then its seal
+# data-key-1 .. 4    k1 .. k4 from SPEC section 6, for the unsigned one-recipient header
+# file-*             SHA-256 of the whole file from SPEC section 7, for data pattern(n, 5) with n =
+#                    0, 1, 65536, 66536, 131079, and 1000 for file-signed-flag and file-two-recipients
+# summary            SIGN_LABEL || SHA-512(X) || SHA3-512(X) from SPEC section 8, with
+#                    X = signed header || pk_A || pattern(100, 8)
+
+wrap-key-1             d1cc0bad5f36854a294365ec2755b3386c4b3a20f91274bfb575077b98c0107e
+wrap-key-2             386126276222fddbe50a67d2336f02c2de357533519cdf4f1a8550b9683ee260
+wrap-key-3             ad567ad3122ab1e534b21013fdd302aa0334516cef3a31f3f0ac89299ce86f1e
+wrap-key-4             4b131f82531dac8a34ee49c72b66546483c07b4548862698f28a2eaabd62fa94
+wrapped-file-key       d8dc1cb37a1ab670680b2aba7a31d84a15cbbdae6c8ed71504cdb8bd5514cb9c9ab9aa4297612a8a81b7ee6fa79f8a33a42d7abe7b3c0b6dadc93e0029492c8af0eca0078426a07df9535e22d2a3bfc7f8483229fb193a29877323598f458722
+data-key-1             daad2d435561e5c6dad4b9f79196accff4b80995af59ecf0b5d07e69e57b0ac6
+data-key-2             e6eab5df0851c3621ed9b95d99d6df52e9154574ca12b7251cdabb386ed28367
+data-key-3             dd69b2152f1b377d554c84082bde39b91e596c1052e3246abbd63a8b8040f4b9
+data-key-4             b14a546b3f8f1756b2ad1819d4b5e116c633e6b7c8573afcf5be973cf1a7bdba
+file-empty             3429552cbf12d3917c3efa1ed9af3b688501cdc0b490632d993838118028d1fa
+file-one-byte          ca5d99f87044c65c824d7c61d65e1be5985c6422035668b24737c9e99c41826f
+file-one-block         c8c8180ac0b16341052bfffd37a02eef58d2dff8bbcbfbf8a4111142993999bf
+file-block-and-a-bit   844fcca26462e8212125f61e7a45ecb97578b97a718ab3de4bfc831abb5bcf55
+file-three-blocks      e2df03bdf28c80c111aaba0b967c4af2d50e86e5eecd5e105137e39963fa55ce
+file-signed-flag       b9c91f613f085bd2d78102e75187a1b70295867b34a737efb88f764c73cdfb49
+file-two-recipients    31fad98fe44930a11f1438a15f90eba76ea18f9b506cc90c1fe631d20434236c
+summary                526f7065776f726b20666f726d617420342066696c65207369676e617475726512d98ac6fa7da10403ed5f97bade615b00a3c28644ef6a17a4ba8f3e8f378b9883f5659b33e5185a57cd6698576edfac4d8884105de56a713dfb5bcec77f1e497dc7b902a62572f6de37f96bfc1478277bb186c8d087d40fcd4f05d5c0456aaa0d04f75aed71adbddb5b8b205081d94891c8bc13a7c65bc9ba975ec3924696c8
