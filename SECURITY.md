@@ -18,6 +18,17 @@ timing protection, which doesn't matter there because its keys are thrown away.
   `force-scalar` feature, which uses its plain Rust code on every system, until a fixed
   release is out. x86-64 builds were not affected.
 
+- **December 2026: a design flaw caught before release.** The first draft of format 4
+  encrypted the file key with AES and ChaCha20. The lab showed that breaking both ciphers
+  would then let an attacker change files, not just read them, because the file key gives
+  the seal keys. The released format pads the file key with a derived key instead. No
+  released version had the flaw.
+- **December 2026: hardening.** The RSA fallback now chooses between the real and random
+  secret without branching. Signatures are hedged. Timing tests for all four
+  decapsulations run in CI; they pass, which is evidence against measurable leaks on the
+  test machines, not proof that none exist. HQC has a history of timing attacks on its
+  implementations, and the `hqc-kem` crate is unaudited.
+
 ## Reporting
 
 Found a problem? Please open an issue. There are no real users to protect yet, so public
