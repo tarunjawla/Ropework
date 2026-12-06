@@ -1,0 +1,16 @@
+[package]
+name = "ropework-ffi"
+description = "C interface to Ropework, for use from C, Python, Go and other languages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "ropework_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+ropework-core = { version = "0.5.0", path = "../ropework-core" }
+zeroize = "1.9.2"
