@@ -63,7 +63,7 @@ NTRU Prime, which uses SHA-2, so that weak spot is gone.
 
 Download the `ropework` command for your system from the
 [releases page](https://github.com/tarunjawla/Ropework/releases), or build it yourself.
-Building needs [Rust](https://rustup.rs) 1.88 or newer and a C compiler. On a Mac, run
+Building needs [Rust](https://rustup.rs) 1.89 or newer and a C compiler. On a Mac, run
 `xcode-select --install` to get the compiler.
 
 ```bash
@@ -126,9 +126,26 @@ let opened = decrypt(&ben, &locked)?;
   none may cause a crash.
 - Signed files must open only with the real sender's public key.
 - ML-KEM and HQC are checked against official test data.
-- [A second version in Python](tools/check_spec.py), written from the spec, must produce
-  the same output as the Rust code.
+- [Test vectors](vectors/format-3.txt) are published, and two implementations must match
+  them: the Rust code and [a second version in Python](tools/check_spec.py), written from
+  the spec using OpenSSL.
+- [Fuzzers](fuzz) feed random files, signed files and keys to the library under
+  AddressSanitizer, on x86-64 and ARM64.
+- The command is run as a person would use it, by [a smoke test](tools/smoke.sh), on Linux,
+  macOS and Windows, and every release download passes it before upload.
 - The lab's results are checked against the security argument on every push.
+- Dependencies are checked for security advisories, licenses and sources with
+  [cargo-deny](deny.toml).
+
+Every push and pull request runs all of this in
+[GitHub Actions](.github/workflows/ci.yml), along with the oldest supported Rust version
+and the browser build. To run the main checks yourself:
+
+```sh
+cargo test --workspace --release
+python3 tools/check_spec.py --check vectors/format-3.txt
+cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
+```
 
 ## Project layout
 
@@ -140,7 +157,10 @@ let opened = decrypt(&ben, &locked)?;
 | [crates/ropework-cli](crates/ropework-cli) | The `ropework` command |
 | [crates/ropework-lab](crates/ropework-lab) | The "break it" lab |
 | [crates/ropework-web](crates/ropework-web), [web](web) | The lab in a browser. Build it with `web/build.sh` |
+| [vectors](vectors) | Test vectors for the file format |
 | [tools/check_spec.py](tools/check_spec.py) | Second version of the format, in Python |
+| [tools/smoke.sh](tools/smoke.sh) | End-to-end test of a built `ropework` command |
+| [fuzz](fuzz) | Fuzzing targets for cargo-fuzz |
 | [docs/design](docs/design) | The original design page, for version 0.1 |
 | [SECURITY.md](SECURITY.md) | Security status and how to report problems |
 
@@ -149,6 +169,8 @@ let opened = decrypt(&ben, &locked)?;
 - [x] **Phase 1:** specification, core library and tests
 - [x] **Phase 2:** command-line tool, "break it" lab and benchmarks
 - [x] **Phase 3:** security argument, NTRU Prime, signatures and web lab
+- [x] **Phase 4:** review readiness: test vectors, fuzzing, checks on four systems, and
+  the first fix fuzzing found (see [SECURITY.md](SECURITY.md))
 - [ ] **Next:** public review, and fixes for what it finds
 
 ## Found a problem?
