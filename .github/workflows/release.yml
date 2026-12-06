@@ -3,6 +3,10 @@ name: Release downloads
 # the results to a draft release with that name. Nothing is uploaded unless the tag
 # matches the version in Cargo.toml, the tests and test vectors pass, and each download
 # passes the smoke test on the system it was built for.
+#
+# Each download gets signed build provenance and a signed SBOM (the list of every Rust
+# package in it). The release also gets the Homebrew formula and winget manifests for
+# this version, ready to publish (see packaging/README.md).
 on:
   push:
     tags: ["v*"]
@@ -41,8 +45,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  build:
+  sbom:
     needs: draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: List every package in Cargo.lock, in SPDX format
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: ropework-${{ github.ref_name }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: ropework-${{ github.ref_name }}.spdx.json
+      - run: gh release upload "$GITHUB_REF_NAME" "ropework-$GITHUB_REF_NAME.spdx.json" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: [draft, sbom]
     permissions:
       contents: write
       # For the signed build provenance below.
@@ -64,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo build --release --locked -p ropework-cli
+      - run: cargo build --release --locked -p ropework-cli -p ropework-ffi
       - name: Smoke test the binary before it is packaged
         run: tools/smoke.sh target/release/ropework${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Package
@@ -72,6 +99,13 @@ jobs:
           folder="ropework-$GITHUB_REF_NAME-${{ matrix.name }}"
           mkdir "$folder"
           cp README.md SPEC.md SECURITY.md LICENSE-MIT LICENSE-APACHE "$folder"
+          # The C library, its header and the Python binding, for using Ropework from code.
+          mkdir "$folder/lib"
+          for lib in libropework_ffi.so libropework_ffi.dylib libropework_ffi.a \
+                     ropework_ffi.dll ropework_ffi.dll.lib ropework_ffi.lib; do
+            if [ -f "target/release/$lib" ]; then cp "target/release/$lib" "$folder/lib"; fi
+          done
+          cp bindings/c/ropework.h bindings/python/ropework.py "$folder/lib"
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/ropework.exe "$folder"
             7z a "$folder.zip" "$folder" > /dev/null
@@ -90,6 +124,34 @@ jobs:
       - uses: actions/attest@v4
         with:
           subject-path: ${{ env.ASSET }}
+      # A signed statement that this download contains the packages in the SBOM. Check it
+      # with `gh attestation verify FILE --repo tarunjawla/Ropework --predicate-type
+      # https://spdx.dev/Document/v2.3`.
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.ASSET }}
+          sbom-path: ropework-${{ github.ref_name }}.spdx.json
       - run: gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  packages:
+    name: Homebrew formula and winget manifests
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write them from the checksums of the downloads
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern '*.sha256' --dir sums
+          python3 tools/package.py "$GITHUB_REF_NAME" sums packages
+          ruby -c packages/ropework.rb
+          for f in packages/*.yaml; do ruby -ryaml -e 'YAML.load_file(ARGV[0])' "$f"; done
+          gh release upload "$GITHUB_REF_NAME" packages/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
