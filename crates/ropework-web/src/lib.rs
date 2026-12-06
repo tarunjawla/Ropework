@@ -51,3 +51,57 @@ pub struct Attack {
     pub faked: bool,
     pub guess: Vec<u8>,
 }
+
+// These run natively with `cargo test`. Error paths are left out: building a `JsError`
+// needs a JavaScript engine.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ropework_lab::groups;
+
+    const MESSAGE: &str = "Pay Ana 100 euros on Friday.";
+
+    fn names(group: &[Algorithm]) -> Vec<String> {
+        group.iter().map(|a| a.name().to_string()).collect()
+    }
+
+    fn safe(attack: &Attack) -> bool {
+        !attack.read && !attack.changed && !attack.faked
+    }
+
+    #[test]
+    fn nothing_broken_means_nothing_won() {
+        let lab = Lab::new(MESSAGE).unwrap();
+        let attack = lab.attack(Vec::new());
+        assert!(safe(&attack));
+        assert_ne!(attack.guess, MESSAGE.as_bytes());
+    }
+
+    #[test]
+    fn gives_the_same_answers_as_the_lab() {
+        let lab = Lab::new(MESSAGE).unwrap();
+        for group in groups(1) {
+            assert!(safe(&lab.attack(names(&group))), "{:?}", names(&group));
+        }
+        let survived = groups(2)
+            .iter()
+            .filter(|group| safe(&lab.attack(names(group))))
+            .count();
+        assert_eq!(survived, 40);
+    }
+
+    #[test]
+    fn breaking_both_ciphers_reveals_the_new_message() {
+        let mut lab = Lab::new(MESSAGE).unwrap();
+        lab.encrypt("Meeting moved to Thursday.").unwrap();
+        let attack = lab.attack(vec!["AES-256".into(), "ChaCha20".into()]);
+        assert!(attack.read);
+        assert_eq!(attack.guess, b"Meeting moved to Thursday.");
+    }
+
+    #[test]
+    fn unknown_names_are_ignored() {
+        let lab = Lab::new(MESSAGE).unwrap();
+        assert!(safe(&lab.attack(vec!["md5".into(), "".into()])));
+    }
+}
