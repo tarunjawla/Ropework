@@ -7,7 +7,8 @@ use ropework_core::{
     Error, PublicKey, SecretKey, decrypt, decrypt_stream, encrypt, encrypt_stream,
 };
 
-const HEADER: usize = 18231;
+/// Format 4 with one recipient: prefix, signed marker, count, then one stanza.
+const HEADER: usize = 12 + 18316;
 const BLOCK: usize = 65536;
 const SEALED: usize = BLOCK + 64;
 
@@ -156,7 +157,7 @@ impl std::io::Read for Slow<'_> {
 fn slow_input_gives_the_same_result() {
     let data = random_data(2 * BLOCK);
     let mut file = Vec::new();
-    encrypt_stream(&BEN.public_key(), None, Slow(&data), &mut file).unwrap();
+    encrypt_stream(&[&BEN.public_key()], None, Slow(&data), &mut file).unwrap();
     assert_eq!(file.len(), HEADER + 2 * SEALED);
     assert_eq!(*decrypt(&BEN, &file).unwrap(), data);
 }
@@ -196,7 +197,7 @@ fn fingerprints_tell_keys_apart() {
 
 fn signed(recipient: &SecretKey, sender: &SecretKey, data: &[u8]) -> Vec<u8> {
     let mut file = Vec::new();
-    encrypt_stream(&recipient.public_key(), Some(sender), data, &mut file).unwrap();
+    encrypt_stream(&[&recipient.public_key()], Some(sender), data, &mut file).unwrap();
     file
 }
 
