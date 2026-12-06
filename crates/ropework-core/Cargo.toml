@@ -27,6 +27,9 @@ slh-dsa = { version = "0.2.0", features = ["zeroize"] }
 # The NEON multiply in this release reads 4 bytes past a buffer on ARM64 (found by
 # fuzz/open_file under AddressSanitizer). The plain Rust path is used everywhere until
 # a fixed release is out.
+# Keep this exact version: it reduces -3939 mod q to 3940, so about 15% of its keys and
+# ciphertexts differ from the specification, and a fixed version wouldn't open those
+# files. See docs/audit/ntru-prime-reduction.md before changing it.
 sntrup-kem = { version = "=0.1.0-rc.0", features = ["force-scalar"] }
 subtle = "2.6.1"
 zeroize = "1.9.2"
