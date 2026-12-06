@@ -1,0 +1,25 @@
+#!/bin/sh
+# Ropework plugin: keeps the key to a private key file in Google Cloud KMS.
+#
+#   ropework keygen --out me \
+#     --lock-with gcp-kms:projects/P/locations/global/keyRings/R/cryptoKeys/K
+#
+# The argument is the key's full resource name. Uses gcloud and its usual credentials.
+# For an HSM-backed key, create the key with --protection-level hsm. See docs/plugins.md.
+set -eu
+read -r line
+case "${1:-}" in
+  wrap)
+    printf '%s' "$line" | base64 -d |
+      gcloud kms encrypt --key "$2" --plaintext-file - --ciphertext-file - |
+      base64 | tr -d '\n'
+    echo
+    ;;
+  unwrap)
+    printf '%s' "$line" | base64 -d |
+      gcloud kms decrypt --key "$2" --ciphertext-file - --plaintext-file - |
+      base64 | tr -d '\n'
+    echo
+    ;;
+  *) echo "usage: $0 wrap|unwrap KEY" >&2; exit 2 ;;
+esac
