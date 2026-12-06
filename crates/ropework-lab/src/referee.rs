@@ -31,8 +31,10 @@ pub struct Referee {
 struct Locked {
     file: Vec<u8>,
     secrets: [Key; 4],
-    sha2_halves: [Key; 4],
-    sha3_halves: [Key; 4],
+    /// Each hash family's half of the keys that wrap the file key: [SHA-2, SHA-3].
+    wrap_halves: [[Key; 4]; 2],
+    /// Each hash family's half of the keys for the data.
+    data_halves: [[Key; 4]; 2],
 }
 
 impl Referee {
@@ -48,7 +50,7 @@ impl Referee {
         let public = key.public_key();
         let mut fake = Vec::new();
         encrypt_stream(
-            &public,
+            &[&public],
             Some(&key),
             &b"Please pay Eve instead"[..],
             &mut fake,
@@ -91,11 +93,13 @@ impl Referee {
                 sha2(Ntru).then_some(target.secrets[3]),
             ],
             sha2: is(Sha2).then_some(HashLeak {
-                halves: target.sha2_halves,
+                wrap_halves: target.wrap_halves[0],
+                data_halves: target.data_halves[0],
                 seal_key: keys[2],
             }),
             sha3: is(Sha3).then_some(HashLeak {
-                halves: target.sha3_halves,
+                wrap_halves: target.wrap_halves[1],
+                data_halves: target.data_halves[1],
                 seal_key: keys[3],
             }),
             aes_stream: is(Aes).then(|| aes_stream(&keys[0], len)),
@@ -108,24 +112,39 @@ impl Referee {
 impl Locked {
     fn new(key: &SecretKey, file: Vec<u8>) -> Result<Self, Error> {
         let header = &file[..HEADER];
-        let secrets = open_secrets(key, &header[PREFIX + 1..])?;
-        let input = [
+        let secrets = open_secrets(key, &header[START..START + CIPHERTEXTS])?;
+        let input = wrap_input(
             &secrets.concat(),
             header,
             &key.public_key().to_bytes()[10..],
-        ]
-        .concat();
+        );
+        let halves = |label, input: &[u8]| {
+            [
+                key_halves(hmac_sha2, label, input),
+                key_halves(hmac_sha3, label, input),
+            ]
+        };
+        let wrap_halves = halves(WRAP_LABEL, &input);
+        let wrap = both(&wrap_halves);
+        let file_key: Vec<u8> = (wrapped_file_key(header).iter().zip(wrap[0]))
+            .map(|(c, k)| c ^ k)
+            .collect();
         Ok(Self {
-            sha2_halves: key_halves(hmac_sha2, &input),
-            sha3_halves: key_halves(hmac_sha3, &input),
+            data_halves: halves(DATA_LABEL, &[&file_key, header].concat()),
+            wrap_halves,
             secrets,
             file,
         })
     }
 
+    /// The keys for the data.
     fn keys(&self) -> [Key; 4] {
-        [0, 1, 2, 3].map(|i| xor(&self.sha2_halves[i], &self.sha3_halves[i]))
+        both(&self.data_halves)
     }
+}
+
+fn both(halves: &[[Key; 4]; 2]) -> [Key; 4] {
+    [0, 1, 2, 3].map(|i| xor(&halves[0][i], &halves[1][i]))
 }
 
 /// Recover the four shared secrets, using the private key layout in SPEC section 4.
