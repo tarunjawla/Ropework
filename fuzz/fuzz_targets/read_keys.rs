@@ -2,11 +2,13 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ropework_core::{Error, PublicKey, SecretKey, encrypt};
+use ropework_core::{Card, Error, PublicKey, SecretKey, encrypt};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(key) = PublicKey::from_bytes(data) {
-        assert_eq!(key.to_bytes(), data);
+        // A bare key reads back as itself; a card contains the key.
+        let card = Card::from_bytes(data).unwrap();
+        assert_eq!(card.key(), &key);
         encrypt(&key, b"still works").unwrap();
     }
     match SecretKey::from_bytes(data) {
