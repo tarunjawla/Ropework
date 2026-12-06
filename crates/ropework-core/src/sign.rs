@@ -40,7 +40,7 @@ impl Summary {
         self.2.update(data);
     }
 
-    fn finish(self) -> Vec<u8> {
+    pub(crate) fn finish(self) -> Vec<u8> {
         [self.0.as_slice(), &self.1.finalize(), &self.2.finalize()].concat()
     }
 }
