@@ -98,3 +98,61 @@ pub(crate) fn verify(public: &[u8], summary: Summary, signature: &[u8]) -> bool 
     };
     check().is_some()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file::tests::{header, hex, pattern, vector};
+    use crate::keys::PUBLIC_LEN as KEY_LEN;
+
+    #[test]
+    fn summary_matches_the_vector() {
+        let (recipient, sender) = (pattern(KEY_LEN, 1), pattern(KEY_LEN, 7));
+        let summary = Summary::new(&[&header(1), &recipient, &sender, &pattern(100, 8)]);
+        assert_eq!(hex(&summary.finish()), vector("summary"));
+    }
+
+    #[test]
+    fn both_signatures_must_match() {
+        let (key, other) = (SignKey::generate().unwrap(), SignKey::generate().unwrap());
+        let message = || Summary::new(&[b"the contract"]);
+        let signature = key.sign(message());
+        assert!(verify(&key.public_bytes(), message(), &signature));
+        assert!(!verify(&other.public_bytes(), message(), &signature));
+        assert!(!verify(
+            &key.public_bytes(),
+            Summary::new(&[b"the contracT"]),
+            &signature
+        ));
+
+        // Swapping in the other key's half of either signature must fail.
+        let theirs = other.sign(message());
+        let (mine_ml, mine_slh) = signature.split_at(ML_DSA_SIGNATURE);
+        let (their_ml, their_slh) = theirs.split_at(ML_DSA_SIGNATURE);
+        assert!(!verify(
+            &key.public_bytes(),
+            message(),
+            &[mine_ml, their_slh].concat()
+        ));
+        assert!(!verify(
+            &key.public_bytes(),
+            message(),
+            &[their_ml, mine_slh].concat()
+        ));
+        assert!(!verify(
+            &key.public_bytes(),
+            message(),
+            &signature[..SIGNATURE - 1]
+        ));
+    }
+
+    #[test]
+    fn keys_survive_saving_and_loading() {
+        let key = SignKey::generate().unwrap();
+        let again = SignKey::from_secret(&key.secret_bytes()).unwrap();
+        assert_eq!(key.public_bytes(), again.public_bytes());
+        assert_eq!(key.public_bytes().len(), PUBLIC_LEN);
+        assert_eq!(key.secret_bytes().len(), SECRET_LEN);
+        assert!(SignKey::from_secret(&key.secret_bytes()[1..]).is_err());
+    }
+}
