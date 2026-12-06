@@ -11,7 +11,7 @@ static ANA: LazyLock<SecretKey> = LazyLock::new(|| SecretKey::generate().unwrap(
 static SIGNED: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut file = Vec::new();
     encrypt_stream(
-        &BEN.public_key(),
+        &[&BEN.public_key()],
         Some(&ANA),
         [3; 1000].as_slice(),
         &mut file,
