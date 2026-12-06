@@ -10,6 +10,6 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-ropework-core = { version = "0.4.0", path = "../ropework-core" }
-ropework-lab = { version = "0.4.0", path = "../ropework-lab" }
+ropework-core = { version = "0.5.0", path = "../ropework-core" }
+ropework-lab = { version = "0.5.0", path = "../ropework-lab" }
 wasm-bindgen = "0.2.130"
