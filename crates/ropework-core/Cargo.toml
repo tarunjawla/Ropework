@@ -19,7 +19,10 @@ rand_core = "0.10"
 sha2 = "0.11.3"
 sha3 = "0.12.0"
 slh-dsa = { version = "0.2.0", features = ["zeroize"] }
-sntrup-kem = "=0.1.0-rc.0"
+# The NEON multiply in this release reads 4 bytes past a buffer on ARM64 (found by
+# fuzz/open_file under AddressSanitizer). The plain Rust path is used everywhere until
+# a fixed release is out.
+sntrup-kem = { version = "=0.1.0-rc.0", features = ["force-scalar"] }
 subtle = "2.6.1"
 zeroize = "1.9.2"
 
