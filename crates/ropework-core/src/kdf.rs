@@ -15,6 +15,8 @@ pub(crate) type Label = [u8; 32];
 pub(crate) const WRAP: &Label = b"Ropework format 4: wrap file key";
 /// Format 4: keys that encrypt and seal the data (SPEC section 6).
 pub(crate) const DATA: &Label = b"Ropework format 4: file data key";
+/// Private keys locked by a plugin (SPEC section 4.3).
+pub(crate) const PLUGIN: &Label = b"Ropework key locked by a plugin.";
 /// Format 3 files, and passphrase-protected private keys.
 pub(crate) const V3: &Label = b"Ropework format 3 key derivation";
 
