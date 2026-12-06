@@ -7,7 +7,8 @@ use ropework_core::{
 };
 
 const PREFIX_LEN: usize = 10;
-const HEADER: usize = 18231;
+/// Format 4 with one recipient: prefix, signed marker, count, then one stanza.
+const HEADER: usize = 12 + 18316;
 const BLOCK: usize = 65536;
 const SEAL: usize = 64;
 const SIGNATURE: usize = 34419;
@@ -40,7 +41,7 @@ fn file_sizes_follow_the_spec() {
 
         let mut signed = Vec::new();
         encrypt_stream(
-            &BEN.public_key(),
+            &[&BEN.public_key()],
             Some(&ANA),
             data(len).as_slice(),
             &mut signed,
@@ -58,14 +59,16 @@ fn file_sizes_follow_the_spec() {
 #[test]
 fn every_file_starts_with_the_format_name_and_version() {
     let file = encrypt(&BEN.public_key(), b"hello").unwrap();
-    assert_eq!(&file[..PREFIX_LEN], b"ROPEWORK\x00\x03");
+    assert_eq!(&file[..PREFIX_LEN], b"ROPEWORK\x00\x04");
     assert_eq!(file[PREFIX_LEN], 0, "unsigned marker");
+    assert_eq!(file[PREFIX_LEN + 1], 1, "one recipient");
 }
 
 #[test]
 fn other_format_versions_are_refused() {
     let file = encrypt(&BEN.public_key(), &data(1000)).unwrap();
-    for version in [0, 1, 2, 4, 255] {
+    // 3 is a real version, but its layout differs, so a format 4 file relabelled as 3 fails.
+    for version in [0, 1, 2, 3, 5, 255] {
         let mut other = file.clone();
         other[PREFIX_LEN - 1] = version;
         assert!(rejected(&other), "version {version}");
@@ -110,7 +113,7 @@ fn a_signed_file_needs_its_whole_signature() {
     // A file marked as signed whose data is shorter than a signature is refused, even
     // without asking who sent it.
     let mut file = Vec::new();
-    encrypt_stream(&BEN.public_key(), Some(&ANA), b"x".as_slice(), &mut file).unwrap();
+    encrypt_stream(&[&BEN.public_key()], Some(&ANA), b"x".as_slice(), &mut file).unwrap();
     assert!(decrypt(&BEN, &file).is_ok());
     let unsigned = encrypt(&BEN.public_key(), &data(100)).unwrap();
     let mut marked = unsigned.clone();
@@ -128,7 +131,13 @@ fn streaming_and_whole_file_calls_agree() {
         assert_eq!(opened, original);
 
         let mut streamed = Vec::new();
-        encrypt_stream(&BEN.public_key(), None, original.as_slice(), &mut streamed).unwrap();
+        encrypt_stream(
+            &[&BEN.public_key()],
+            None,
+            original.as_slice(),
+            &mut streamed,
+        )
+        .unwrap();
         assert_eq!(*decrypt(&BEN, &streamed).unwrap(), original);
     }
 }
