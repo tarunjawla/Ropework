@@ -50,4 +50,18 @@ step "the wrong passphrase is refused"
 if ROPEWORK_PASSPHRASE=wrong "$bin" decrypt data.bin.rope --key ben.key --out nope.out 2> error.txt; then fail "accepted a wrong passphrase"; fi
 grep -q "wrong passphrase" error.txt || fail "unexpected error: $(cat error.txt)"
 
+step "several recipients"
+"$bin" keygen --out cleo --no-passphrase > /dev/null
+"$bin" encrypt data.bin --to ana.pub --to cleo.pub --out shared.rope > /dev/null
+"$bin" decrypt shared.rope --key ana.key --out for-ana.bin > /dev/null
+"$bin" decrypt shared.rope --key cleo.key --out for-cleo.bin > /dev/null
+cmp -s data.bin for-ana.bin && cmp -s data.bin for-cleo.bin || fail "a recipient got different data"
+if "$bin" decrypt shared.rope --key ben.key --out nope.bin 2> /dev/null; then fail "a non-recipient opened it"; fi
+
+step "pipes and a passphrase file"
+printf '%s\n' "$ROPEWORK_PASSPHRASE" > pass.txt
+env -u ROPEWORK_PASSPHRASE "$bin" encrypt - --to ben.pub < data.bin 2> /dev/null \
+  | env -u ROPEWORK_PASSPHRASE "$bin" decrypt - --key ben.key --passphrase-file pass.txt 2> /dev/null > piped.bin
+cmp -s data.bin piped.bin || fail "data changed in a pipe"
+
 echo "smoke test passed"
