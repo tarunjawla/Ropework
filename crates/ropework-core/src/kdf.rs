@@ -7,9 +7,16 @@ use zeroize::Zeroizing;
 
 use crate::kem::Secret;
 
-/// The fixed key for both HMACs. Every HMAC key in Ropework is 32 bytes, because HMAC can
+/// The fixed keys for both HMACs, one per purpose, so keys made for one purpose can never
+/// equal keys made for another. Every HMAC key in Ropework is 32 bytes, because HMAC can
 /// behave badly with mixed lengths (see docs/proof.md).
-const LABEL: &[u8; 32] = b"Ropework format 3 key derivation";
+pub(crate) type Label = [u8; 32];
+/// Format 4: keys that encrypt and seal the file key for one recipient (SPEC section 6).
+pub(crate) const WRAP: &Label = b"Ropework format 4: wrap file key";
+/// Format 4: keys that encrypt and seal the data (SPEC section 6).
+pub(crate) const DATA: &Label = b"Ropework format 4: file data key";
+/// Format 3 files, and passphrase-protected private keys.
+pub(crate) const V3: &Label = b"Ropework format 3 key derivation";
 
 pub(crate) struct Keys {
     pub aes: Secret,
@@ -34,14 +41,14 @@ pub(crate) fn hmac_sha3(key: &[u8], parts: &[&[u8]]) -> Secret {
 }
 
 /// `transcript` describes what the keys are for. Changing any of it changes every key.
-pub(crate) fn derive(secrets: &[&Secret], transcript: &[&[u8]]) -> Keys {
+pub(crate) fn derive(label: &Label, secrets: &[&Secret], transcript: &[&[u8]]) -> Keys {
     let key = |number: u8| {
         let number = [number];
         let mut parts = vec![number.as_slice()];
         parts.extend(secrets.iter().map(|secret| secret.as_slice()));
         parts.extend(transcript);
-        let mut out = hmac_sha2(LABEL, &parts);
-        let other = hmac_sha3(LABEL, &parts);
+        let mut out = hmac_sha2(label, &parts);
+        let other = hmac_sha3(label, &parts);
         out.iter_mut().zip(other.iter()).for_each(|(a, b)| *a ^= b);
         out
     };
@@ -64,7 +71,7 @@ mod tests {
     #[test]
     fn the_four_keys_differ() {
         let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
-        let keys = all(&derive(&secrets.each_ref(), &[b"header"]));
+        let keys = all(&derive(V3, &secrets.each_ref(), &[b"header"]));
         for i in 0..4 {
             for j in i + 1..4 {
                 assert_ne!(keys[i], keys[j]);
@@ -76,12 +83,12 @@ mod tests {
     fn every_secret_and_every_transcript_byte_matters() {
         let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
         let transcript = b"header and public key".to_vec();
-        let base = all(&derive(&secrets.each_ref(), &[&transcript]));
+        let base = all(&derive(V3, &secrets.each_ref(), &[&transcript]));
 
         for which in 0..4 {
             let mut changed = secrets.clone();
             changed[which][31] ^= 1;
-            let keys = all(&derive(&changed.each_ref(), &[&transcript]));
+            let keys = all(&derive(V3, &changed.each_ref(), &[&transcript]));
             assert!(
                 keys.iter().zip(&base).all(|(a, b)| a != b),
                 "secret {which}"
@@ -90,8 +97,19 @@ mod tests {
         for at in 0..transcript.len() {
             let mut changed = transcript.clone();
             changed[at] ^= 0x80;
-            let keys = all(&derive(&secrets.each_ref(), &[&changed]));
+            let keys = all(&derive(V3, &secrets.each_ref(), &[&changed]));
             assert!(keys.iter().zip(&base).all(|(a, b)| a != b), "byte {at}");
+        }
+    }
+
+    #[test]
+    fn each_purpose_gets_its_own_keys() {
+        let secrets = [1, 2, 3, 4].map(|n| Zeroizing::new([n; 32]));
+        let keys = [WRAP, DATA, V3].map(|label| all(&derive(label, &secrets.each_ref(), &[b"t"])));
+        for i in 0..3 {
+            for j in i + 1..3 {
+                assert!(keys[i].iter().zip(&keys[j]).all(|(a, b)| a != b));
+            }
         }
     }
 
@@ -100,13 +118,13 @@ mod tests {
         // Each key is the XOR of an HMAC-SHA-512 half and an HMAC-SHA3-256 half. If either
         // half were ignored, the key would equal the other half alone.
         let secret = Zeroizing::new([9; 32]);
-        let key = derive(&[&secret], &[b"t"]);
+        let key = derive(V3, &[&secret], &[b"t"]);
         let parts: [&[u8]; 3] = [&[1], &secret[..], b"t"];
-        assert_ne!(*key.aes, *hmac_sha2(LABEL, &parts));
-        assert_ne!(*key.aes, *hmac_sha3(LABEL, &parts));
-        let mut both = hmac_sha2(LABEL, &parts);
+        assert_ne!(*key.aes, *hmac_sha2(V3, &parts));
+        assert_ne!(*key.aes, *hmac_sha3(V3, &parts));
+        let mut both = hmac_sha2(V3, &parts);
         both.iter_mut()
-            .zip(hmac_sha3(LABEL, &parts).iter())
+            .zip(hmac_sha3(V3, &parts).iter())
             .for_each(|(a, b)| *a ^= b);
         assert_eq!(*key.aes, *both);
     }
