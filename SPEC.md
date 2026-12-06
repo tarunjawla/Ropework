@@ -11,7 +11,9 @@ Version 4 adds files for several recipients. Version 3, from Ropework 0.3, had o
 recipient; it can still be opened, and appendix A describes it. Version 1 was the format
 of Ropework 0.1 and 0.2, with three KEMs, no signatures, and a single point of failure once
 RSA is broken; it can't be opened. Version 2 was skipped, because 0.2 used that number for
-protected private keys. Key files are unchanged since version 3 and keep that number.
+protected private keys. Private key files are unchanged since version 3 and keep that
+number. Ropework 0.5 adds key cards (public keys with a name, dates and revocations,
+section 4.2) and private keys locked by plugins (section 4.3).
 
 ## 1. Notation
 
@@ -79,6 +81,74 @@ The unprotected private key file is
 
 The RSA key is PKCS#8 DER and runs to the end of the file. The NTRU Prime key is the full
 secret key, not a seed, because the library expands seeds with ChaCha20.
+
+### 4.1 Bare public keys
+
+`"ROPEWPUB" || 0x00 0x03 || pk`: the public key alone, as written by Ropework 0.4 and
+earlier. It is still read, everywhere a key card is.
+
+### 4.2 Key cards and revocations
+
+A key card is the public key with its owner's name and validity, signed by the key itself
+with both signature schemes, as in section 8:
+
+```
+CARD_LABEL = "Ropework key card self-signature"   (32 bytes of ASCII)
+body       = "ROPEWPUB" || 0x00 0x04 || u8(len(name)) || name
+             || u64(created) || u64(expires) || pk
+card       = body || Sign(CARD_LABEL || SHA-512(body) || SHA3-512(body))
+```
+
+`name` is UTF-8, at most 255 bytes, with no control characters (it is shown in terminals).
+Times are seconds since 1970 in UTC. `expires = 0` means never; otherwise it must be later
+than `created`. The signature is `SIGNATURE` bytes, made with the signing keys `v1` and `v2`
+in `pk`; a reader checks it before using the card.
+
+A revocation is a statement, signed by the key, that the key must no longer be used:
+
+```
+REVOCATION_LABEL = "Ropework key revocation by owner"   (32 bytes of ASCII)
+statement = "ROPEWREV" || 0x00 0x01 || u64(time) || u8(reason) || successor (32)
+revocation = statement || Sign(REVOCATION_LABEL || SHA-512(pk || statement)
+                                                || SHA3-512(pk || statement))
+```
+
+Reasons: 1 compromised, 2 replaced, 3 retired. `successor` is the fingerprint of the new key
+for reason 2, and 32 zero bytes otherwise. `pk` is in what is signed, so a revocation can't
+be moved to another key.
+
+A card file is a card, or a bare key (section 4.1), followed by up to 8 revocations. A
+revocation can be made in advance, kept somewhere safe, and appended later. A reader checks
+every signature and refuses the whole file if any is wrong.
+
+A card's **status** at a time `t` is: *revoked*, if it has any revocation (the most serious
+reason wins, compromised first, then the earliest); otherwise *expired* if `expires != 0`
+and `t >= expires`; otherwise *valid*. Ropework refuses to encrypt to a card that isn't
+valid, and refuses signatures from a card revoked as compromised. Expired cards and other
+revocations still allow checking signatures, since files may have been signed earlier.
+Decrypting never looks at cards: old files stay readable with the private key.
+
+Renewing makes a new card for the same key with new dates. Rotating makes a new key, and
+revokes the old one with reason 2 and the new key's fingerprint.
+
+### 4.3 Private keys locked by a plugin
+
+A plugin (docs/plugins.md) keeps a 32-byte key `U` elsewhere, such as in a cloud key
+service or on a hardware token, and returns `W`, `U` wrapped by that service.
+
+```
+PLUGIN_KEY = "Ropework key locked by a plugin."   (32 bytes of ASCII)
+H  = "ROPEWPLG" || 0x00 0x01 || u8(len(name)) || name || u16(len(arg)) || arg
+     || u16(len(W)) || W
+k1..k4 = KDF(PLUGIN_KEY, U, H)
+locked file = H || C_0 || S_0
+```
+
+`name` is 1 to 32 bytes of `a-z`, `0-9` and `-`, not starting with `-`. `arg` is UTF-8 of
+at most 4096 bytes with no control characters. `W` is 1 to 65535 bytes. `K`, the
+unprotected file, is encrypted and sealed as one block, as in passphrase protection below.
+Every byte of `H` is covered by the seal, so neither the plugin's name, its argument nor
+`W` can be changed without the file being refused.
 
 ### Passphrase protection
 
@@ -233,13 +303,20 @@ for the others. Only a signature shows that the contents are what the sender wro
 - A recipient can't tell if they have been sent the same signed file twice.
 - File size is not hidden.
 - A protected private key is only as strong as its passphrase.
+- A key locked by a plugin is only as safe as that plugin and the service behind it, and is
+  lost if the service loses its key.
+- Revocation only works if the revoked card reaches the people who encrypt to the key.
+  There is no key server: cards are passed around as files.
+- A card with a shorter expiry date doesn't cancel an older card with a later one. To stop
+  a key being used, revoke it.
 
 ## 11. Test vectors
 
 [vectors/format-4.txt](vectors/format-4.txt) lists the inputs and expected outputs of
-sections 5 to 8: the wrap keys and wrapped file key for one recipient, the data keys,
+sections 4 to 8: the wrap keys and wrapped file key for one recipient, the data keys,
 six whole files from 0 bytes to three blocks (one with the signed marker), a file for two
-recipients, and a signing summary. [vectors/format-3.txt](vectors/format-3.txt) does the
+recipients, a signing summary, what a key card's and a revocation's signatures sign, and
+the keys for a private key locked by a plugin. [vectors/format-3.txt](vectors/format-3.txt) does the
 same for appendix A. The KEM ciphertexts, shared secrets, file key and public keys are
 fixed byte patterns, so the vectors test this format and not the KEMs; the KEMs and
 signatures are checked against their own official test data.
