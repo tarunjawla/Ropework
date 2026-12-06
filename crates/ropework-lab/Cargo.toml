@@ -13,7 +13,7 @@ ctr = "0.10.1"
 hmac = "0.13.0"
 hqc-kem = "=0.1.0-rc.0"
 ml-kem = "0.3.4"
-ropework-core = { version = "0.3.0", path = "../ropework-core" }
+ropework-core = { version = "0.4.0", path = "../ropework-core" }
 rsa = "0.10.0"
 sha2 = "0.11.3"
 sha3 = "0.12.0"
