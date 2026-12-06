@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use ropework_core::{
-    Error, MAX_RECIPIENTS, PublicKey, SecretKey, decrypt, decrypt_stream, encrypt_stream,
+    Error, FileInfo, MAX_RECIPIENTS, Opened, PublicKey, SecretKey, decrypt, decrypt_stream,
+    decrypt_stream_any, encrypt_stream, find_key, inspect,
 };
 
 const PREFIX_LEN: usize = 10;
@@ -109,7 +110,68 @@ fn a_damaged_stanza_for_someone_else_still_breaks_the_file() {
     assert_eq!(decrypt(&KEYS[0], &file), Err(Error::DecryptionFailed));
 }
 
+#[test]
+fn the_right_key_is_found_among_several() {
+    let file = for_people(&[1, 2], Some(&KEYS[0]), b"which key?");
+    let mine = [&KEYS[3], &KEYS[0], &KEYS[2]];
+    assert_eq!(find_key(&mine, file.as_slice()), Ok(Some(2)));
+    assert_eq!(find_key(&mine[..2], file.as_slice()), Ok(None));
+    let mut opened = Vec::new();
+    let sender = KEYS[0].public_key();
+    let result = decrypt_stream_any(&mine, Some(&sender), file.as_slice(), &mut opened);
+    assert_eq!(
+        result,
+        Ok(Opened {
+            key: 2,
+            signed: true
+        })
+    );
+    assert_eq!(opened, b"which key?");
+    let none = decrypt_stream_any(&mine[..2], None, file.as_slice(), &mut Vec::new());
+    assert_eq!(none, Err(Error::DecryptionFailed));
+    assert_eq!(
+        decrypt_stream_any(&[], None, file.as_slice(), &mut Vec::new()),
+        Err(Error::DecryptionFailed)
+    );
+}
+
+#[test]
+fn a_file_can_be_described_without_a_key() {
+    let file = for_people(&[0, 1, 2], Some(&KEYS[3]), b"x");
+    let info = FileInfo {
+        version: 4,
+        recipients: 3,
+        signed: true,
+    };
+    assert_eq!(inspect(file.as_slice()), Ok(info));
+    assert_eq!(inspect(&b"not a file"[..]), Err(Error::DecryptionFailed));
+    let old = fixture("signed.rope");
+    let info = FileInfo {
+        version: 3,
+        recipients: 1,
+        signed: true,
+    };
+    assert_eq!(inspect(old.as_slice()), Ok(info));
+}
+
 // Format 3 files and keys, made by Ropework 0.3.0.
+
+#[test]
+fn the_right_key_is_found_for_files_from_version_0_3() {
+    // Format 3 can only tell by opening the first block, so this takes a different path.
+    let ben = SecretKey::from_bytes(&fixture("ben.key")).unwrap();
+    let message = fixture("message.txt");
+    for name in ["unsigned.rope", "signed.rope"] {
+        let file = fixture(name);
+        let keys = [&KEYS[0], &ben, &KEYS[1]];
+        assert_eq!(find_key(&keys, file.as_slice()), Ok(Some(1)), "{name}");
+        let mut opened = Vec::new();
+        let result = decrypt_stream_any(&keys, None, file.as_slice(), &mut opened).unwrap();
+        assert_eq!(result.key, 1);
+        assert_eq!(opened, message, "{name}");
+        assert_eq!(find_key(&[&KEYS[0], &KEYS[1]], file.as_slice()), Ok(None));
+    }
+}
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/v3/{name}", env!("CARGO_MANIFEST_DIR"));
