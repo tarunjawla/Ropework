@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.13"
 ropework-core = { path = "../crates/ropework-core" }
+zeroize = "1.9.2"
 
 # Kept out of the main workspace: fuzzing needs nightly Rust.
 [workspace]
@@ -31,6 +32,13 @@ bench = false
 [[bin]]
 name = "read_keys"
 path = "fuzz_targets/read_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_cards"
+path = "fuzz_targets/read_cards.rs"
 test = false
 doc = false
 bench = false
