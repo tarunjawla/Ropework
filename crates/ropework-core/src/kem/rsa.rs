@@ -5,6 +5,7 @@ use aws_lc_rs::rsa::{
     KeySize, OAEP_SHA512_MGF1SHA512, OaepPrivateDecryptingKey, OaepPublicEncryptingKey,
     PrivateDecryptingKey, PublicEncryptingKey,
 };
+use subtle::{ConditionallySelectable, ConstantTimeEq};
 use zeroize::Zeroizing;
 
 use super::{Kem, Secret, random};
@@ -76,14 +77,19 @@ impl Kem for Rsa {
         let mut secret = random::<32>()?;
         let mut buffer = Zeroizing::new([0; 384]);
         let key = OaepPrivateDecryptingKey::new(self.0.clone()).map_err(|_| Error::InvalidKey)?;
-        if let Ok(opened) = key.decrypt(
-            &OAEP_SHA512_MGF1SHA512,
-            ciphertext,
-            buffer.as_mut_slice(),
-            None,
-        ) && opened.len() == secret.len()
-        {
-            secret.copy_from_slice(opened);
+        let opened = key
+            .decrypt(
+                &OAEP_SHA512_MGF1SHA512,
+                ciphertext,
+                buffer.as_mut_slice(),
+                None,
+            )
+            .map_or(0, |opened| opened.len());
+        // Choose between the opened secret and the random one without branching on which,
+        // so the time taken doesn't reveal whether the ciphertext was valid.
+        let valid = (opened as u64).ct_eq(&32);
+        for (out, opened) in secret.iter_mut().zip(buffer.iter()) {
+            out.conditional_assign(opened, valid);
         }
         Ok(secret)
     }
