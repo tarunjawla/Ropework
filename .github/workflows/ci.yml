@@ -108,7 +108,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Python and OpenSSL rebuild the vectors from SPEC.md
-        run: python3 tools/check_spec.py --check vectors/format-3.txt
+        run: python3 tools/check_spec.py --check vectors/format-4.txt vectors/format-3.txt
+
+  timing:
+    name: Constant-time decapsulation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Welch's t-test on four KEMs, valid against damaged and fixed against varied
+        run: |
+          cargo test --release --locked -p ropework-core --lib timing -- \
+            --ignored --nocapture --test-threads=1 | tee timing.txt
+          { echo '### Timing'; echo '```'; grep '|t|' timing.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   deps:
     name: Dependencies (${{ matrix.checks }})
@@ -151,12 +164,16 @@ jobs:
           path: fuzz/corpus
           key: fuzz-corpus-${{ matrix.os }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.os }}-
-      - run: cargo fuzz build -O
+      # The installed cargo-fuzz may be a musl build, which would target musl by default,
+      # and AddressSanitizer needs glibc. Use the compiler's own target instead.
+      - run: |
+          echo "FUZZ_TARGET=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_ENV"
+      - run: cargo fuzz build -O --target "$FUZZ_TARGET"
       - name: Run each target under AddressSanitizer
         run: |
           for target in $(cargo fuzz list); do
             echo "::group::$target for $SECONDS_PER_TARGET seconds"
-            cargo fuzz run -O "$target" -- -max_total_time="$SECONDS_PER_TARGET"
+            cargo fuzz run -O --target "$FUZZ_TARGET" "$target" -- -max_total_time="$SECONDS_PER_TARGET"
             echo "::endgroup::"
           done
       - if: failure()
@@ -169,7 +186,7 @@ jobs:
     # One job to require in branch protection, instead of every job by name.
     name: All checks passed
     if: always()
-    needs: [lint, test, lab, msrv, browser, spec, deps, fuzz]
+    needs: [lint, test, lab, msrv, browser, spec, timing, deps, fuzz]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
