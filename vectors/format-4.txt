@@ -1,4 +1,4 @@
-# Test vectors for Ropework format 4 (SPEC.md sections 5 to 8).
+# Test vectors for Ropework format 4 (SPEC.md sections 4 to 8).
 #
 # Fixed inputs, so another implementation can reproduce every line:
 #   pattern(n, start)  = bytes (start + 7*i + i/256) mod 256, for i = 0 .. n-1 (integer division)
@@ -38,3 +38,15 @@ file-three-blocks      e2df03bdf28c80c111aaba0b967c4af2d50e86e5eecd5e105137e3996
 file-signed-flag       b9c91f613f085bd2d78102e75187a1b70295867b34a737efb88f764c73cdfb49
 file-two-recipients    31fad98fe44930a11f1438a15f90eba76ea18f9b506cc90c1fe631d20434236c
 summary                526f7065776f726b20666f726d617420342066696c65207369676e617475726512d98ac6fa7da10403ed5f97bade615b00a3c28644ef6a17a4ba8f3e8f378b9883f5659b33e5185a57cd6698576edfac4d8884105de56a713dfb5bcec77f1e497dc7b902a62572f6de37f96bfc1478277bb186c8d087d40fcd4f05d5c0456aaa0d04f75aed71adbddb5b8b205081d94891c8bc13a7c65bc9ba975ec3924696c8
+
+# Section 4.2: what a key card's signatures sign (name "Ana", made at 1000, no expiry,
+# key pattern(13912, 1)), and a revocation's (replaced at 1500, successor pattern(32, 3)).
+card-summary           526f7065776f726b206b657920636172642073656c662d7369676e617475726511ff69a70bee396d32262f8dce53c815fbee90e8ff218935a6aebe0eb97550a6ee0c6a0ec66ec649cd262415fef0e33d3438ec6a7ca659037d59162867c5eb15a9b8e44eeabaf530f6a4349e5165756881093706dcaa5696bf3f4ec6555356bbdd7378ebbab899972276fcefe04a70eb9fc9a952c5555c76af318501e60edfc0
+revocation-summary     526f7065776f726b206b6579207265766f636174696f6e206279206f776e65728f26ec7e61de49e3c82ae9ba056fe4de5f6f5a47678bfb5b9092cfb898a66625b87de17924e512689d2f7a24572733b41ad41aa5f57f16c60e6bf0bd4d0f4dca32386daa64042fb32d554dd57f9b06309fa0170a94109a16d8a57b020ac3868a896ec98cb3164bac4c7f49c7881dbd1e4260be5d39779de5dc13ba59d7b6a2f3
+
+# Section 4.3: keys for a private key locked by plugin "test" with argument "key-1",
+# wrapped key pattern(32, 4) and unlock key pattern(32, 6).
+plugin-key-1           229e2171b4e17da60a341a8d1470722301ba57fe1c6a134dbe957d99342b70d3
+plugin-key-2           04bfcefea20092dbceb88c4dbe3c4cb49b930884280608849d56051356982bb4
+plugin-key-3           5f1300d08687cb3bbf8fb0a429520701ae1b54e5ef958cbe921ac21b98452954
+plugin-key-4           5497db0ffc0cd94550a3546d79f8dd1b653cd0dd9c341da9d7c01ed7490975f7
