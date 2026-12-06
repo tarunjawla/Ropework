@@ -26,7 +26,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --release --locked
-      - run: python3 tools/check_spec.py --check vectors/format-3.txt
+      - run: python3 tools/check_spec.py --check vectors/format-4.txt vectors/format-3.txt
 
   draft:
     needs: verify
@@ -45,6 +45,10 @@ jobs:
     needs: draft
     permissions:
       contents: write
+      # For the signed build provenance below.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +85,11 @@ jobs:
         run: |
           if command -v sha256sum > /dev/null; then sha256sum "$ASSET" > "$ASSET.sha256"
           else shasum -a 256 "$ASSET" > "$ASSET.sha256"; fi
+      # A signed record of which commit and workflow built this download. Check it with
+      # `gh attestation verify FILE --repo tarunjawla/Ropework`.
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.ASSET }}
       - run: gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
