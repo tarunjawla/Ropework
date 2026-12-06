@@ -1,0 +1,23 @@
+# Weekly pull requests for dependency and Action updates. Each one runs the full checks,
+# including the test vectors and the fuzzers, before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: weekly
+    groups:
+      # Small updates arrive together; new major versions get a pull request each.
+      minor-and-patch:
+        update-types: [minor, patch]
+    # Pinned release candidates (hqc-kem, sntrup-kem) are reviewed by hand.
+    ignore:
+      - dependency-name: hqc-kem
+      - dependency-name: sntrup-kem
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
