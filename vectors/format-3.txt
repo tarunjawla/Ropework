@@ -14,7 +14,8 @@
 # summary         The 160 bytes both signatures sign (SPEC section 8), in hex, for the signed
 #                 header and M = pattern(100, 8).
 #
-# Checked by `cargo test` and by `python3 tools/check_spec.py --check vectors/format-3.txt`.
+# Checked by `cargo test` and by `python3 tools/check_spec.py --check vectors/format-3.txt`. Ropework
+# still opens format 3 files; it no longer writes them.
 
 key-1                  cbddf8ffbe479b5196267a27bd7ee318e9960f500c0b353862ecf274f3ab9eda
 key-2                  c84b2a93afaf1291672cd20ed4977ba4aa574f38661c54c72c7b5ee4227c8415
