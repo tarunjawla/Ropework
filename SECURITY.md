@@ -62,5 +62,10 @@ timing protection, which doesn't matter there because its keys are thrown away.
 
 ## Reporting
 
-Found a problem? Please open an issue. There are no real users to protect yet, so public
-reports are welcome.
+Found a problem? There are no real users to protect yet, so public issues are welcome.
+
+To report a vulnerability privately, use GitHub's private vulnerability reporting: the
+[report a vulnerability](https://github.com/tarunjawla/Ropework/security/advisories/new) page, or the
+Security tab, then "Report a vulnerability". Only you and the maintainer see the report.
+Once a fix is out, it can be published as a security advisory. Please report this way
+during a paid audit, or if a weakness could affect files people have already made.
