@@ -4,12 +4,17 @@
 
 ![Five ropes, one for each layer of Ropework. The ML-KEM strand is cut, and the rope still holds.](docs/images/rope.svg)
 
-Most encryption fails if one key algorithm fails. Ropework works like a rope: every layer
-has more than one strand, so cutting one doesn't break it.
+Post-quantum file encryption already exists: [age](https://age-encryption.org) pairs
+ML-KEM with X25519, and OpenPGP has RFC 9980. Both survive *either* of their two key
+algorithms failing. Ropework goes further. It works like a rope: every layer has more than
+one strand, and the strands use different hash families. So it survives the break of any
+one of its 10 algorithms, **including all of SHA-2 or all of SHA-3**. A lab lets you
+break algorithms and watch what still holds. See [how it compares](docs/comparison.md).
 
 > [!WARNING]
-> Ropework has a written security argument but no independent audit. Don't protect real
-> sensitive files with it.
+> Ropework has a written security argument and a machine-checked model of its key
+> combiner, but no independent audit. Don't protect real sensitive files with it. For real
+> files today, use age or OpenPGP.
 
 ## How it works
 
@@ -191,7 +196,12 @@ Release downloads include the library, the header and the Python file.
 - Private keys locked by a plugin are tested through the plugin protocol with a stand-in
   key service, including wrong answers and failures.
 - The C library is tested from C and from Python on Linux and macOS.
-- ML-KEM and HQC are checked against official test data.
+- ML-KEM and HQC are checked against official test data. NTRU Prime has none for the size
+  Ropework uses, so [a second implementation in Python](tools/check_ntru.py), written from
+  the specification, decapsulates [fixed vectors](vectors/ntru-prime) made by the library.
+  This found [a bug in that library](docs/audit/ntru-prime-reduction.md).
+- The key combiner is [modelled in Tamarin](proofs), which proves the file key stays
+  secret unless all four KEMs or both hash families are broken.
 - [Test vectors](vectors) are published for the current format and the one before, and two
   implementations must match them: the Rust code and
   [a second version in Python](tools/check_spec.py), written from the spec using OpenSSL.
@@ -215,6 +225,8 @@ and the browser build. To run the main checks yourself:
 ```sh
 cargo test --workspace --release
 python3 tools/check_spec.py --check vectors/format-4.txt vectors/format-3.txt
+python3 tools/check_ntru.py vectors/ntru-prime/sntrup1277.txt
+tamarin-prover --prove proofs/combiner.spthy
 cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 ```
 
@@ -224,6 +236,10 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 |---|---|
 | [SPEC.md](SPEC.md) | Exact file format and known limits |
 | [docs/proof.md](docs/proof.md) | Why it's secure, and what that argument doesn't cover |
+| [proofs](proofs) | Tamarin model of the key combiner |
+| [docs/comparison.md](docs/comparison.md) | How it compares with age and OpenPGP |
+| [docs/audit](docs/audit) | Material for an independent audit, and findings so far |
+| [docs/fips.md](docs/fips.md) | Design for a FIPS 140-3 profile |
 | [crates/ropework-core](crates/ropework-core) | The encryption library |
 | [crates/ropework-cli](crates/ropework-cli) | The `ropework` command |
 | [crates/ropework-ffi](crates/ropework-ffi) | The C library, for other languages |
@@ -234,6 +250,7 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 | [crates/ropework-web](crates/ropework-web), [web](web) | The lab in a browser. Build it with `web/build.sh` |
 | [vectors](vectors) | Test vectors for the file format |
 | [tools/check_spec.py](tools/check_spec.py) | Second version of the format, in Python |
+| [tools/check_ntru.py](tools/check_ntru.py) | Second version of NTRU Prime decapsulation, in Python |
 | [tools/smoke.sh](tools/smoke.sh) | End-to-end test of a built `ropework` command |
 | [fuzz](fuzz) | Fuzzing targets for cargo-fuzz |
 | [docs/design](docs/design) | The original design page, for version 0.1 |
@@ -251,7 +268,9 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 - [x] **Phase 6:** key cards with names and expiry dates, revocation, renewal and rotation;
   several keys and recovery keys; plugins for key services, hardware tokens and keychains;
   C and Python bindings; SBOMs, and packaging for crates.io, Homebrew and winget
-- [ ] **Next:** public review, and fixes for what it finds
+- [ ] **Phase 7:** trust: a Tamarin model of the key combiner, a second NTRU Prime
+  implementation, an audit package, a FIPS 140-3 profile design, and an independent audit
+- [ ] **Next:** fixes for what review finds
 
 ## Found a problem?
 
