@@ -1,0 +1,29 @@
+# Test vectors for Ropework format 3 (SPEC.md sections 5 to 8).
+#
+# Fixed inputs, so another implementation can reproduce every line:
+#   pattern(n, start)  = bytes (start + 7*i + i/256) mod 256, for i = 0 .. n-1 (integer division)
+#   s                  = 32 bytes of 0x01, then 0x02, 0x03 and 0x04 (the four KEM secrets)
+#   recipient key pk   = pattern(13912, 1)
+#   sender key pk_A    = pattern(13912, 7)
+#   c1 || c2 || c3 || c4 = pattern(1568, 2) || pattern(14421, 3) || pattern(384, 4) || pattern(1847, 6)
+#   header             = PREFIX || u8(signed) || c1 || c2 || c3 || c4, with signed = 0 unless named
+#
+# key-1 .. key-4  k1 .. k4 from SPEC section 6 for the unsigned header, in hex.
+# file-*          SHA-256 of the whole file from SPEC section 7, for data pattern(n, 5) with n =
+#                 0, 1, 65536, 66536 and 131079; file-signed-flag uses n = 1000 and signed = 1.
+# summary         The 160 bytes both signatures sign (SPEC section 8), in hex, for the signed
+#                 header and M = pattern(100, 8).
+#
+# Checked by `cargo test` and by `python3 tools/check_spec.py --check vectors/format-3.txt`.
+
+key-1                  cbddf8ffbe479b5196267a27bd7ee318e9960f500c0b353862ecf274f3ab9eda
+key-2                  c84b2a93afaf1291672cd20ed4977ba4aa574f38661c54c72c7b5ee4227c8415
+key-3                  9b37eaa83f6abb8848449cb331c6c0d34192c0caf0827aaf904391952a26fc28
+key-4                  a46e55368f22cf80215f91295471609dda3cdc853a4ae533e01686b96acd1900
+file-empty             2a190d80632b9cc53234e4cf00392361e0aaf37c24ff11c9f7b34d90e460bad8
+file-one-byte          dae6a7c534f888151bddb6baaa342c7f39b22e393f36836dcab8ed2de4269f5e
+file-one-block         9a8f31f9bfd88686e242c10e1bdfc312b10a5e828218bbb1053d8e95f6c4cd14
+file-block-and-a-bit   c43f88ee4c0dda4132b65a90aa0bcf0f0ff404c7b9abe4a5499cb9389041abcf
+file-three-blocks      f5b6c9e27799d92a822f9f435a73dc2ea4ee85a16abed39abb745ad3a6025440
+file-signed-flag       59b2a7497aa0399b836be8dded2dcbdcea7815f3a1cdaa568e673eaf1fbd154e
+summary                526f7065776f726b20666f726d617420332066696c65207369676e61747572657328cb1b40ecd6111b52a01bc2d23b7be9f4209dc3e2bafd2d5f279c089166518aef9230e5a4f6e5205e139983c362c6563ea909f7acde04944ea847944a367a1f1526e1fa50e9088013d802f10bd6fa93acad691846fb5a406e4e80209508a5d4410e61b14b7378cf03832582b01498cc90138f6f4f9a72a6b9610596a95bc5
