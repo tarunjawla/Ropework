@@ -129,16 +129,41 @@ fn pad(keys: &Keys, data: &[u8]) -> Zeroizing<[u8; 32]> {
 pub fn decrypt_stream(
     key: &SecretKey,
     sender: Option<&PublicKey>,
+    input: impl Read,
+    output: impl Write,
+) -> Result<bool, Error> {
+    decrypt_stream_any(&[key], sender, input, output).map(|opened| opened.signed)
+}
+
+/// Which key opened a file, and whether it was signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened {
+    /// The position of the key that opened the file, in the list given.
+    pub key: usize,
+    /// Whether the file is signed. **This proves nothing unless you gave a `sender`.**
+    pub signed: bool,
+}
+
+/// Like [`decrypt_stream`], but tries each of `keys`, for when you have several keys and
+/// don't know which one a file was encrypted for. Files don't name their recipients, so
+/// the only way to find out is to try.
+pub fn decrypt_stream_any(
+    keys: &[&SecretKey],
+    sender: Option<&PublicKey>,
     mut input: impl Read,
     mut output: impl Write,
-) -> Result<bool, Error> {
-    let header = read_header(key, &mut input)?;
+) -> Result<Opened, Error> {
+    let (header, held) = find_header_key(keys, &mut input)?;
+    let key = keys[header.key];
+    let mut input = held.chain(input);
     if !header.signed {
         read_blocks(&header.keys, input, output)?;
-        return if sender.is_some() {
-            Err(Error::WrongSender)
-        } else {
-            Ok(false)
+        return match sender {
+            Some(_) => Err(Error::WrongSender),
+            None => Ok(Opened {
+                key: header.key,
+                signed: false,
+            }),
         };
     }
 
@@ -148,7 +173,7 @@ pub fn decrypt_stream(
         summary: summary.as_mut(),
         held: Zeroizing::new(Vec::with_capacity(BLOCK + SIGNATURE)),
     };
-    read_blocks(&header.keys, input, &mut checking)?;
+    read_blocks(&header.keys, &mut input, &mut checking)?;
     let signature = checking.held;
     if signature.len() != SIGNATURE {
         return Err(Error::DecryptionFailed);
@@ -159,14 +184,62 @@ pub fn decrypt_stream(
             return Err(Error::WrongSender);
         }
     }
-    Ok(true)
+    Ok(Opened {
+        key: header.key,
+        signed: true,
+    })
 }
+
+/// Find which of `keys`, if any, opens a file, reading only as much as needed.
+pub fn find_key(keys: &[&SecretKey], mut input: impl Read) -> Result<Option<usize>, Error> {
+    match find_header_key(keys, &mut input) {
+        Ok((header, _)) => Ok(Some(header.key)),
+        Err(Error::DecryptionFailed) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What can be told about a file without a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileInfo {
+    /// The format version: 4, or 3 for files from Ropework 0.3.
+    pub version: u8,
+    /// How many people it was encrypted for. Who they are isn't recorded.
+    pub recipients: usize,
+    /// Whether the file says it is signed. Only checking the signature proves who sent it.
+    pub signed: bool,
+}
+
+/// Read the start of a file, without a key.
+pub fn inspect(mut input: impl Read) -> Result<FileInfo, Error> {
+    let (_, version, signed) = read_start(&mut input)?;
+    let recipients = match version {
+        3 => 1,
+        _ => {
+            let mut count = [0];
+            if fill(&mut input, &mut count)? < 1 || count[0] == 0 {
+                return Err(Error::DecryptionFailed);
+            }
+            usize::from(count[0])
+        }
+    };
+    Ok(FileInfo {
+        version,
+        recipients,
+        signed,
+    })
+}
+
+/// Data read past the header while finding the key, to be read again before the rest.
+type Held = Cursor<Zeroizing<Vec<u8>>>;
 
 /// A header that opened, and the keys for the data after it.
 struct Header {
     bytes: Vec<u8>,
     version: u8,
     signed: bool,
+    /// Which of the keys given opened it.
+    key: usize,
     keys: Keys,
 }
 
@@ -180,8 +253,8 @@ impl Header {
     }
 }
 
-/// Read the header of a format 4 or format 3 file, and find the keys for its data.
-fn read_header(key: &SecretKey, input: &mut impl Read) -> Result<Header, Error> {
+/// The prefix and the signed flag: returns them with the version.
+fn read_start(input: &mut impl Read) -> Result<(Vec<u8>, u8, bool), Error> {
     let mut bytes = vec![0; PREFIX.len() + 1];
     if fill(input, &mut bytes)? < bytes.len() {
         return Err(Error::DecryptionFailed);
@@ -198,7 +271,28 @@ fn read_header(key: &SecretKey, input: &mut impl Read) -> Result<Header, Error> 
     } else {
         return Err(Error::DecryptionFailed);
     };
-    let keys = if version == 4 {
+    Ok((bytes, version, signed))
+}
+
+/// Read the header of a format 4 or format 3 file, and find which key opens it.
+///
+/// Also returns any data read past the header, which the caller must read first.
+fn find_header_key(
+    candidates: &[&SecretKey],
+    input: &mut impl Read,
+) -> Result<(Header, Held), Error> {
+    if candidates.is_empty() {
+        return Err(Error::DecryptionFailed);
+    }
+    let (mut bytes, version, signed) = read_start(input)?;
+    let header = |key, keys, bytes| Header {
+        bytes,
+        version,
+        signed,
+        key,
+        keys,
+    };
+    if version == 4 {
         // The number of recipients, then one stanza for each.
         let mut count = [0];
         if fill(input, &mut count)? < 1 || count[0] == 0 {
@@ -206,28 +300,58 @@ fn read_header(key: &SecretKey, input: &mut impl Read) -> Result<Header, Error> 
         }
         bytes.push(count[0]);
         read_more(input, &mut bytes, usize::from(count[0]) * STANZA)?;
-        let mut file_key = None;
-        // Every stanza is tried, so the time taken doesn't depend on which one is ours.
-        for stanza in bytes[START..].chunks_exact(STANZA) {
-            let found = unwrap_stanza(key, stanza)?;
-            if file_key.is_none() {
-                file_key = found;
+        for (index, key) in candidates.iter().enumerate() {
+            let mut file_key = None;
+            // Every stanza is tried, so the time taken doesn't depend on which one is ours.
+            for stanza in bytes[START..].as_chunks::<STANZA>().0 {
+                let found = unwrap_stanza(key, stanza)?;
+                if file_key.is_none() {
+                    file_key = found;
+                }
+            }
+            if let Some(file_key) = file_key {
+                let keys = derive(DATA, &[&file_key], &[&bytes]);
+                return Ok((header(index, keys, bytes), Cursor::default()));
             }
         }
-        let file_key = file_key.ok_or(Error::DecryptionFailed)?;
-        derive(DATA, &[&file_key], &[&bytes])
-    } else {
-        let rest = HEADER_V3 - bytes.len();
-        read_more(input, &mut bytes, rest)?;
+        return Err(Error::DecryptionFailed);
+    }
+
+    // Format 3 has no way to tell whether a key is the right one except by opening the
+    // first block. With only one key, there is nothing to choose, so that is left to the
+    // normal reading of the data.
+    let rest = HEADER_V3 - bytes.len();
+    read_more(input, &mut bytes, rest)?;
+    let keys_for = |key: &SecretKey| -> Result<Keys, Error> {
         let secrets = decapsulate(key, &bytes[PREFIX_V3.len() + 1..])?;
-        derive(V3, &secrets.each_ref(), &[&bytes, &key.public_key().0])
+        Ok(derive(
+            V3,
+            &secrets.each_ref(),
+            &[&bytes, &key.public_key().0],
+        ))
     };
-    Ok(Header {
-        bytes,
-        version,
-        signed,
-        keys,
-    })
+    if candidates.len() == 1 {
+        let keys = keys_for(candidates[0])?;
+        return Ok((header(0, keys, bytes), Cursor::default()));
+    }
+    // Hold the first block and one byte more, to know whether it is the last.
+    let mut held = Zeroizing::new(vec![0; BLOCK + SEAL + 1]);
+    let len = fill(input, &mut held)?;
+    held.truncate(len);
+    let first = &held[..len.min(BLOCK + SEAL)];
+    let split = first
+        .len()
+        .checked_sub(SEAL)
+        .ok_or(Error::DecryptionFailed)?;
+    let (data, given) = first.split_at(split);
+    for (index, key) in candidates.iter().enumerate() {
+        let keys = keys_for(key)?;
+        let last = len <= BLOCK + SEAL;
+        if bool::from(seal(&keys, 0, last, data).as_slice().ct_eq(given)) {
+            return Ok((header(index, keys, bytes), Cursor::new(held)));
+        }
+    }
+    Err(Error::DecryptionFailed)
 }
 
 /// Recover the file key from one stanza, if it was made for `key`.
@@ -555,6 +679,40 @@ pub(crate) mod tests {
             assert_eq!(seal(&mine, 0, true, wrapped), given);
             assert_ne!(seal(&other, 0, true, wrapped), given);
             assert_eq!(*pad(&mine, wrapped), *file_key());
+        }
+    }
+
+    #[test]
+    fn format_3_files_open_when_several_keys_are_tried() {
+        // Finding the key holds back the first block, which must then be read again.
+        let (ben, other) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        // Real ciphertexts: RSA answers a made-up one with a new random secret each time.
+        let [ml_kem, hqc, rsa, ntru, _] = ben.public_key().parts().map(<[u8]>::to_vec);
+        let (c1, _) = MlKem::encapsulate(&ml_kem).unwrap();
+        let (c2, _) = Hqc::encapsulate(&hqc).unwrap();
+        let (c3, _) = Rsa::encapsulate(&rsa).unwrap();
+        let (c4, _) = Ntru::encapsulate(&ntru).unwrap();
+        let header = [PREFIX_V3.as_slice(), &[0], &c1, &c2, &c3, &c4].concat();
+        let secrets = decapsulate(&ben, &header[PREFIX_V3.len() + 1..]).unwrap();
+        let keys = derive(V3, &secrets.each_ref(), &[&header, &ben.public_key().0]);
+        let data = pattern(3 * BLOCK + 5, 1);
+        for len in [0, 10, BLOCK, BLOCK + 1, data.len()] {
+            let mut file = header.clone();
+            write_blocks(&keys, &data[..len], &mut file).unwrap();
+            let mut opened = Vec::new();
+            let found = decrypt_stream_any(&[&other, &ben], None, file.as_slice(), &mut opened);
+            assert_eq!(
+                found,
+                Ok(Opened {
+                    key: 1,
+                    signed: false
+                }),
+                "{len}"
+            );
+            assert_eq!(opened, data[..len], "{len}");
         }
     }
 
