@@ -15,17 +15,24 @@
 #![warn(missing_docs)]
 
 mod block;
+mod card;
 mod file;
 mod kdf;
 mod kem;
 mod keys;
 mod passphrase;
+mod plugin;
 mod sign;
 #[cfg(test)]
 mod timing;
 
-pub use file::{MAX_RECIPIENTS, decrypt, decrypt_stream, encrypt, encrypt_stream};
+pub use card::{Card, MAX_NAME, Reason, Revocation, Status, is_revocation, revoke};
+pub use file::{
+    FileInfo, MAX_RECIPIENTS, Opened, decrypt, decrypt_stream, decrypt_stream_any, encrypt,
+    encrypt_stream, find_key, inspect,
+};
 pub use keys::{PublicKey, SecretKey};
+pub use plugin::PluginLock;
 
 /// Format name and version. Starts every file and is mixed into its keys.
 pub(crate) const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x04";
