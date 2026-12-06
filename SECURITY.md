@@ -29,6 +29,23 @@ timing protection, which doesn't matter there because its keys are thrown away.
   test machines, not proof that none exist. HQC has a history of timing attacks on its
   implementations, and the `hqc-kem` crate is unaudited.
 
+## Keys and plugins
+
+- **Key cards** bind a name and expiry date to a key with the key's own signatures. They
+  don't prove who the owner is: compare fingerprints with them over another channel.
+  Names with control characters are refused, so a card can't rewrite what a terminal shows.
+- **Revocations** are signed by the key they revoke, and include it in what is signed, so
+  only the key's owner can make one and it can't be moved to another key. They only help
+  if the revoked card reaches the people who use it; there is no key server.
+- **Plugins** run as separate programs, found on the `PATH` under a fixed name prefix,
+  with names limited to `a-z`, `0-9` and `-`. The unlock key passes through their standard
+  input and output, never their command line. A plugin, and the account it uses, can open
+  the private key: treat them as part of the key's protection. The reference plugins in
+  `plugins/` are tested only against a stand-in service.
+- **The C library** catches panics at the boundary, wipes the buffers it returns when they
+  are freed, and needs its callers to keep to the pointer rules in `ropework.h`. Python
+  can't wipe its own copies of keys.
+
 ## Reporting
 
 Found a problem? Please open an issue. There are no real users to protect yet, so public
