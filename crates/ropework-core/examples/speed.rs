@@ -24,11 +24,11 @@ fn main() -> Result<(), Error> {
     );
 
     let start = Instant::now();
-    encrypt_stream(&key.public_key(), None, repeat(7).take(SIZE), sink())?;
+    encrypt_stream(&[&key.public_key()], None, repeat(7).take(SIZE), sink())?;
     report("Encrypt 1 GiB:", start);
 
     let mut file = Vec::with_capacity(SIZE as usize + (2 << 20));
-    encrypt_stream(&key.public_key(), None, repeat(7).take(SIZE), &mut file)?;
+    encrypt_stream(&[&key.public_key()], None, repeat(7).take(SIZE), &mut file)?;
     let start = Instant::now();
     decrypt_stream(&key, None, file.as_slice(), sink().by_ref())?;
     report("Decrypt 1 GiB:", start);
