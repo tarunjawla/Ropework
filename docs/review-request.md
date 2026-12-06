@@ -33,8 +33,14 @@ What I'd most like checked:
    strong enough?
 4. The sign-then-encrypt binding in section 4.
 
+To make checking easier, the format has published test vectors that a second
+implementation in Python reproduces, the parser is fuzzed, and every push runs the tests on
+Linux, macOS and Windows. Fuzzing has already found one bug, in a dependency: an
+out-of-bounds read in the NTRU Prime library's ARM64 code (details in SECURITY.md).
+
 It is not audited, and I don't recommend it for real data.
 
 - Code and spec: https://github.com/tarunjawla/Ropework
 - Security argument: docs/proof.md
+- Test vectors: vectors/format-3.txt
 - Web lab: (link once published)
