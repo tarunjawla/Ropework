@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 use crate::block::{SEAL, lock, open};
-use crate::kdf::{Keys, derive, hmac_sha2, hmac_sha3};
+use crate::kdf::{Keys, V3, derive, hmac_sha2, hmac_sha3};
 use crate::kem::random;
 
 pub(crate) const PREFIX: &[u8; 10] = b"ROPEWBOX\x00\x03";
@@ -25,7 +25,7 @@ fn keys(passphrase: &str, salt: &[u8]) -> Result<Keys, Error> {
         .map_err(|_| Error::WrongPassphrase)?;
     let sha2 = hmac_sha2(salt, &[passphrase.as_bytes()]);
     let sha3 = hmac_sha3(salt, &[passphrase.as_bytes()]);
-    Ok(derive(&[&slow, &sha2, &sha3], &[PREFIX, salt]))
+    Ok(derive(V3, &[&slow, &sha2, &sha3], &[PREFIX, salt]))
 }
 
 pub(crate) fn lock_key(passphrase: &str, key: &[u8]) -> Result<Vec<u8>, Error> {
