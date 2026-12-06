@@ -113,10 +113,10 @@ Findings from our own checks, before any audit:
 | Date | Finding | Where | Status |
 | --- | --- | --- | --- |
 | Dec 2026 | `sntrup-kem` reads 4 bytes past a buffer on ARM64 (NEON) | Library | Worked around with `force-scalar` |
-| Dec 2026 | `sntrup-kem` reduces -3939 mod q to 3940, so 15% of keys and ciphertexts differ from the specification | Library | Pinned; [details](ntru-prime-reduction.md) |
+| Dec 2026 | `sntrup-kem` reduces -3939 mod q to 3940, so 15% of keys and ciphertexts differ from the specification | Library | Pinned; reported as [RustCrypto/KEMs#437](https://github.com/RustCrypto/KEMs/issues/437); [details](ntru-prime-reduction.md) |
 | Dec 2026 | A draft of format 4 encrypted the file key with the ciphers, so breaking both ciphers allowed changes | Design | Fixed before release |
 
-Both library findings still need reporting upstream.
+The NTRU Prime reduction bug is reported upstream. The ARM64 read still needs reporting.
 
 ## 7. Known limits
 
