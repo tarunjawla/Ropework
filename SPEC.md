@@ -190,3 +190,17 @@ That error may differ, because the seals have already shown the file is intact.
 - A recipient can't tell if they have been sent the same signed file twice.
 - File size is not hidden.
 - A protected private key is only as strong as its passphrase.
+
+## 11. Test vectors
+
+[vectors/format-3.txt](vectors/format-3.txt) lists the inputs and expected outputs of
+sections 5 to 8: the four derived keys, six whole files from 0 bytes to three blocks (one
+with the signed marker), and a signing summary. The KEM ciphertexts, shared secrets and
+public keys are fixed byte patterns, so the vectors test this format and not the KEMs; the
+KEMs and signatures are checked against their own official test data.
+
+Two independent implementations must reproduce every value: the Rust library
+(`cargo test`) and [tools/check_spec.py](tools/check_spec.py), which uses Python and
+OpenSSL:
+
+    python3 tools/check_spec.py --check vectors/format-3.txt
