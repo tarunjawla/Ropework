@@ -22,7 +22,7 @@ fn apply_ciphers(keys: &Keys, index: u64, data: &mut [u8]) {
     ChaCha20::new(&(*keys.chacha).into(), &nonce.into()).apply_keystream(data);
 }
 
-fn seal(keys: &Keys, index: u64, last: bool, encrypted: &[u8]) -> [u8; SEAL] {
+pub(crate) fn seal(keys: &Keys, index: u64, last: bool, encrypted: &[u8]) -> [u8; SEAL] {
     let (index, last) = (index.to_be_bytes(), [u8::from(last)]);
     let parts: [&[u8]; 3] = [&index, &last, encrypted];
     let mut out = [0; SEAL];
