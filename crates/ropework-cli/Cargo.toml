@@ -4,10 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+description = "The ropework command: experimental hybrid post-quantum file encryption"
+readme = "../../README.md"
+keywords = ["encryption", "post-quantum", "cli", "file-encryption", "cryptography"]
+categories = ["cryptography", "command-line-utilities"]
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-ropework-core = { version = "0.4.0", path = "../ropework-core" }
+ropework-core = { version = "0.5.0", path = "../ropework-core" }
 rpassword = "7.5.5"
 tempfile = "3.27.0"
 zeroize = "1.9.2"
