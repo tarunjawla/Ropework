@@ -21,12 +21,16 @@ mod kem;
 mod keys;
 mod passphrase;
 mod sign;
+#[cfg(test)]
+mod timing;
 
-pub use file::{decrypt, decrypt_stream, encrypt, encrypt_stream};
+pub use file::{MAX_RECIPIENTS, decrypt, decrypt_stream, encrypt, encrypt_stream};
 pub use keys::{PublicKey, SecretKey};
 
 /// Format name and version. Starts every file and is mixed into its keys.
-pub(crate) const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x03";
+pub(crate) const PREFIX: &[u8; 10] = b"ROPEWORK\x00\x04";
+/// Files from Ropework 0.3, which can still be opened but are no longer written.
+pub(crate) const PREFIX_V3: &[u8; 10] = b"ROPEWORK\x00\x03";
 
 /// Everything that can go wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +45,8 @@ pub enum Error {
     WrongSender,
     /// The passphrase is wrong, or the private key file is damaged.
     WrongPassphrase,
+    /// A file must have between 1 and [`MAX_RECIPIENTS`] recipients.
+    Recipients,
     /// Reading or writing data failed.
     Io(std::io::ErrorKind),
 }
@@ -55,6 +61,7 @@ impl std::fmt::Display for Error {
             }
             Error::WrongSender => "the file wasn't signed by the expected sender",
             Error::WrongPassphrase => "wrong passphrase, or the private key file is damaged",
+            Error::Recipients => "a file needs between 1 and 255 recipients",
             Error::Io(kind) => return write!(f, "could not read or write data: {kind}"),
         })
     }
@@ -64,6 +71,13 @@ impl std::error::Error for Error {}
 
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
-        Error::Io(error.kind())
+        // A Ropework error passed through a reader or writer comes back as itself.
+        match error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Error>())
+        {
+            Some(inner) => *inner,
+            None => Error::Io(error.kind()),
+        }
     }
 }
