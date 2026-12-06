@@ -6,7 +6,7 @@
 | Library | `sntrup-kem` 0.1.0-rc.0 (RustCrypto), and its `master` branch on that date |
 | Affects | sntrup1277, the parameter set Ropework uses. sntrup653 and sntrup857 also have wrong constants |
 | Ropework files | Not affected while Ropework keeps this exact library version (it is pinned with `=`) |
-| Status | Not yet reported upstream. A draft report is at the end of this page |
+| Status | Reported upstream on 2026-12-06 as [RustCrypto/KEMs#437](https://github.com/RustCrypto/KEMs/issues/437). Still pinned |
 
 ## What is wrong
 
@@ -100,9 +100,11 @@ the checker fail.
 python3 tools/check_ntru.py vectors/ntru-prime/sntrup1277.txt
 ```
 
-## Draft report for upstream
+## Report filed upstream
 
-Not filed. It needs the maintainer's go-ahead (RustCrypto/KEMs issue tracker).
+Filed on 2026-12-06 as [RustCrypto/KEMs#437](https://github.com/RustCrypto/KEMs/issues/437).
+The issue follows this draft and adds a short Rust reproduction and the corrected
+constants for all six parameter sets.
 
 > **sntrup-kem: `barrett2` constants are wrong for sntrup1277, 653 and 857**
 >
