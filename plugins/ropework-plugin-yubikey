@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Ropework plugin: locks a private key file with a YubiKey's challenge-response slot.
+
+    ykman otp chalresp --generate --touch 2     # once, to set up slot 2
+    ropework keygen --out me --lock-with yubikey:2
+
+The argument is the slot, 1 or 2 (default 2). Wrapping picks a random challenge; the
+YubiKey's HMAC-SHA1 answer to it, hashed with SHA-256, pads the key. Only the same YubiKey
+(or one programmed with the same secret, as a backup) gives the same answer. Needs ykman.
+"""
+import base64
+import hashlib
+import os
+import subprocess
+import sys
+
+
+def pad(slot, challenge):
+    answer = subprocess.run(
+        ["ykman", "otp", "calculate", slot, challenge.hex()],
+        check=True, stdout=subprocess.PIPE, text=True,
+    ).stdout.strip()
+    return hashlib.sha256(b"ropework-plugin-yubikey" + bytes.fromhex(answer) + challenge).digest()
+
+
+def xor(a, b):
+    return bytes(x ^ y for x, y in zip(a, b, strict=True))
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("wrap", "unwrap"):
+        print("usage: ropework-plugin-yubikey wrap|unwrap [SLOT]", file=sys.stderr)
+        return 2
+    slot = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else "2"
+    if slot not in ("1", "2"):
+        print("the slot must be 1 or 2", file=sys.stderr)
+        return 2
+    data = base64.b64decode(sys.stdin.readline().strip(), validate=True)
+    if sys.argv[1] == "wrap":
+        challenge = os.urandom(32)
+        print(base64.b64encode(challenge + xor(data, pad(slot, challenge))).decode())
+    else:
+        challenge, wrapped = data[:32], data[32:]
+        print(base64.b64encode(xor(wrapped, pad(slot, challenge))).decode())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
