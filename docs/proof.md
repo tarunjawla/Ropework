@@ -2,7 +2,10 @@
 
 This is the security argument for format version 4 ([SPEC.md](../SPEC.md)). It is a
 pen-and-paper proof sketch by the project's author, in the random oracle model. It has not
-been checked by a cryptographer or by a proof assistant. Please report mistakes as issues.
+been checked by a cryptographer. The key combiner of section 3 also has a symbolic model
+checked by the Tamarin prover ([proofs](../proofs)). That model proves the file key stays
+secret unless all four KEMs or both hash families are broken, but it is not a computational
+proof. Please report mistakes as issues.
 
 ## 1. What is claimed
 
