@@ -65,6 +65,13 @@ NTRU Prime, which uses SHA-2, so that weak spot is gone.
 
 Download the `ropework` command for your system from the
 [releases page](https://github.com/tarunjawla/Ropework/releases), or build it yourself.
+Each download comes with a signed record of the commit and workflow that built it, and a
+signed list of the packages in it (an SBOM). Check both with the GitHub CLI:
+
+```bash
+gh attestation verify ropework-v0.5.0-macos-arm64.tar.gz --repo tarunjawla/Ropework
+```
+
 Building needs [Rust](https://rustup.rs) 1.89 or newer and a C compiler. On a Mac, run
 `xcode-select --install` to get the compiler.
 
@@ -83,7 +90,8 @@ ropework encrypt report.pdf --to ben.pub
 ropework decrypt report.pdf.rope --key ben.key --out opened.pdf
 ```
 
-`keygen` asks for a passphrase and creates two files. Share `ben.pub` and keep `ben.key`
+`keygen` asks for a passphrase and creates two files. Share `ben.pub`, a **key card**
+with your public key, your name and an expiry date, all signed by the key. Keep `ben.key`
 private. Before encrypting to someone's key, run `ropework fingerprint ben.pub` and compare
 the result with them in person or by phone.
 
@@ -149,6 +157,26 @@ let opened = decrypt(&ben, &locked)?;
 encrypt_stream(&[&ben.public_key(), &cleo.public_key()], Some(&ana), input, output)?;
 ```
 
+`Card` reads key cards and their status, `revoke` makes revocations, and
+`decrypt_stream_any`, `find_key` and `inspect` help with several keys and unknown files.
+
+## Use it from C, Python and other languages
+
+`cargo build --release -p ropework-ffi` builds a C library, `libropework_ffi`, with the
+header [bindings/c/ropework.h](bindings/c/ropework.h). Any language that can call C can use
+it. [bindings/python/ropework.py](bindings/python/ropework.py) wraps it for Python:
+
+```python
+import ropework
+
+secret, card = ropework.generate_key("Ana", expires=None)
+locked = ropework.encrypt([card], b"the contract", sender=secret)
+data, signed = ropework.decrypt(secret, locked, sender=card)
+saved = ropework.lock_secret(secret, "a long passphrase")
+```
+
+Release downloads include the library, the header and the Python file.
+
 ## How it's tested
 
 - 1,000 random files are encrypted and opened again.
@@ -157,6 +185,12 @@ encrypt_stream(&[&ben.public_key(), &cleo.public_key()], Some(&ana), input, outp
 - Thousands of randomly damaged files and keys are tried. No damaged file may open, and
   none may cause a crash.
 - Signed files must open only with the real sender's public key.
+- Key cards and revocations must be refused if any byte changes, if they are signed by
+  another key, or if a name contains control characters. Expired and revoked cards must be
+  refused for new files, and old files must still open.
+- Private keys locked by a plugin are tested through the plugin protocol with a stand-in
+  key service, including wrong answers and failures.
+- The C library is tested from C and from Python on Linux and macOS.
 - ML-KEM and HQC are checked against official test data.
 - [Test vectors](vectors) are published for the current format and the one before, and two
   implementations must match them: the Rust code and
@@ -165,7 +199,8 @@ encrypt_stream(&[&ben.public_key(), &cleo.public_key()], Some(&ana), input, outp
 - [Timing tests](crates/ropework-core/src/timing.rs) time thousands of decapsulations by
   each KEM, of valid and damaged ciphertexts in random order, and fail if the time depends
   on the input (Welch's t-test, as in dudect).
-- [Fuzzers](fuzz) feed random files, signed files and keys to the library under
+- [Fuzzers](fuzz) feed random files, signed files, keys, key cards and plugin-locked keys
+  to the library under
   AddressSanitizer, on x86-64 and ARM64.
 - The command is run as a person would use it, by [a smoke test](tools/smoke.sh), on Linux,
   macOS and Windows, and every release download passes it before upload.
@@ -191,6 +226,10 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
 | [docs/proof.md](docs/proof.md) | Why it's secure, and what that argument doesn't cover |
 | [crates/ropework-core](crates/ropework-core) | The encryption library |
 | [crates/ropework-cli](crates/ropework-cli) | The `ropework` command |
+| [crates/ropework-ffi](crates/ropework-ffi) | The C library, for other languages |
+| [bindings](bindings) | C header and test, and the Python binding |
+| [plugins](plugins), [docs/plugins.md](docs/plugins.md) | Plugins for key services, tokens and keychains |
+| [packaging](packaging) | How releases reach crates.io, Homebrew and winget |
 | [crates/ropework-lab](crates/ropework-lab) | The "break it" lab |
 | [crates/ropework-web](crates/ropework-web), [web](web) | The lab in a browser. Build it with `web/build.sh` |
 | [vectors](vectors) | Test vectors for the file format |
@@ -209,6 +248,9 @@ cargo build --release -p ropework-cli && tools/smoke.sh target/release/ropework
   the first fix fuzzing found (see [SECURITY.md](SECURITY.md))
 - [x] **Phase 5:** files for several recipients (format 4), pipes, passphrase files,
   hedged signatures, constant-time RSA fallback, timing tests, and release provenance
+- [x] **Phase 6:** key cards with names and expiry dates, revocation, renewal and rotation;
+  several keys and recovery keys; plugins for key services, hardware tokens and keychains;
+  C and Python bindings; SBOMs, and packaging for crates.io, Homebrew and winget
 - [ ] **Next:** public review, and fixes for what it finds
 
 ## Found a problem?
