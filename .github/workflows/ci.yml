@@ -241,9 +241,11 @@ jobs:
           mkdir -p "$HOME/maude" && unzip -q maude.zip -d "$HOME/maude"
           prelude=$(find "$HOME/maude" -name prelude.maude | head -n 1)
           dir=$(dirname "$prelude")
-          binary=$(find "$dir" -maxdepth 1 -type f -name 'maude*' ! -name '*.maude' | head -n 1)
-          chmod +x "$binary"
-          [ "$binary" = "$dir/maude" ] || ln -s "$binary" "$dir/maude"
+          if [ ! -e "$dir/maude" ]; then
+            ln -s "$(find "$dir" -maxdepth 1 -type f -name 'maude*' ! -name '*.maude' | head -n 1)" "$dir/maude"
+          fi
+          chmod +x "$dir/maude"
+          ls -l "$dir"
           echo "MAUDE_LIB=$dir" >> "$GITHUB_ENV"
           echo "$dir" >> "$GITHUB_PATH"
           curl -fsSLo tamarin.tar.gz https://github.com/tamarin-prover/tamarin-prover/releases/download/1.12.0/tamarin-prover-1.12.0-linux64-ubuntu.tar.gz
