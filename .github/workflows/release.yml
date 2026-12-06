@@ -1,24 +1,56 @@
 name: Release downloads
 # Builds the ropework command for each system when a version tag is pushed, and attaches
-# the results to a draft release with that name.
+# the results to a draft release with that name. Nothing is uploaded unless the tag
+# matches the version in Cargo.toml, the tests and test vectors pass, and each download
+# passes the smoke test on the system it was built for.
 on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  draft:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - run: gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "Ropework ${GITHUB_REF_NAME#v}" --notes "Downloads are being added."
+      - uses: actions/checkout@v7
+      - name: The tag matches the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --release --locked
+      - run: python3 tools/check_spec.py --check vectors/format-3.txt
+
+  draft:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" ||
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Ropework ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+
   build:
     needs: draft
+    permissions:
+      contents: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
           - { os: macos-latest, name: macos-arm64 }
           - { os: windows-latest, name: windows-x86_64 }
     runs-on: ${{ matrix.os }}
@@ -29,6 +61,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --release --locked -p ropework-cli
+      - name: Smoke test the binary before it is packaged
+        run: tools/smoke.sh target/release/ropework${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Package
         run: |
           folder="ropework-$GITHUB_REF_NAME-${{ matrix.name }}"
