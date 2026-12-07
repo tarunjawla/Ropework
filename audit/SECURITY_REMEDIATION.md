@@ -20,7 +20,7 @@ Nothing has been committed.
 |---|---|---|---|
 | RW-AUDIT-01 | Medium | **Resolved for every public interface that takes a sender** (CLI, Rust `decrypt_verified`, C library, Python) | New `decrypt_verified` / `decrypt_verified_any` hold the data (memory up to a limit, or an anonymous temporary file) and release it only once every block and the signature are checked; the CLI uses it. Unsigned files are refused before any data is released (after the first block's seal authenticates the header). `decrypt_stream` keeps its documented streaming behaviour and now points to `decrypt_verified`; verified *streaming* is left to a planned format 5 |
 | RW-AUDIT-06 | Medium | **Resolved** | Keychain and keyring plugins refuse to replace an existing item and read the item back |
-| RW-AUDIT-05 | Low | **Resolved (partly; see remaining concerns)** | Structural checks on ML-KEM, HQC and RSA public-key parts |
+| RW-AUDIT-05 | Low | **Resolved for keys that are visibly broken (heuristic; see remaining concerns)** | Structural checks on all four public-key parts: ML-KEM, HQC, RSA and NTRU Prime |
 | RW-AUDIT-02 | Low | **Resolved** | FFI copies to an exact-size buffer and wipes the original |
 | RW-AUDIT-03 | Low | **Resolved** | `find_key` checks the first block of a format 3 file even with one key |
 | RW-AUDIT-04 | Low | **Resolved** | Card names refuse Unicode format characters (Cf, except ZWNJ/ZWJ) and separators (Zl, Zp) |
@@ -247,6 +247,14 @@ saw a file could recover those stanza secrets.
   below 50 000, a base-2 Fermat probable prime, or a perfect square. Uses `crypto-bigint`
   0.7.11 (already in `Cargo.lock` through `rsa`; added as a direct dependency of
   `ropework-core`, no new crate downloaded).
+* **sntrup1277** (added after the first remediation): decode `h` with the NTRU Prime
+  specification's Decode (round 3, section 3.5), written into `sanity.rs` because the
+  library's decoder is private, and refuse if any value appears more than 13 times among
+  its 1277 coefficients mod q = 7879 (a real key: probability below 2^-60; the 8 keys in
+  `vectors/ntru-prime/sntrup1277.txt` have at most 4). Catches zero, constant, sparse and
+  small `h`, which can let anyone recover `r` from the ciphertext Round(hr). Keys written
+  by the library's known reduction bug (docs/audit/ntru-prime-reduction.md) decode to `h`
+  with one coefficient off by one, and pass.
 
 **Construction impact.** None to the format or the KDF. SPEC §4 now states the checks as
 reader guidance. A key that fails them was never produced by Ropework's key generator.
@@ -255,7 +263,13 @@ Existing cards with such keys (none expected) would no longer be readable.
 **Regression tests.** `crates/ropework-core/tests/security.rs`:
 `rw_audit_05_degenerate_public_keys_are_refused` (ML-KEM `t` zero, constant and sparse;
 HQC `s` zero; RSA prime, `2^3072 − 1`, even), `rw_audit_05_real_keys_pass_the_checks`
-(20 fresh keys). Unit test `kem::sanity::tests::the_sieve_finds_the_primes`. Audit:
+(20 fresh keys), and an all-zero NTRU Prime `h`, which the library accepts on its own
+(checked by removing the new check: the test then fails). Unit tests in `kem::sanity`:
+`the_sieve_finds_the_primes`; `decode_undoes_encode` (round trips, and the specification's
+sizes 2067 and 1815); `decode_matches_the_second_implementation` (the SHA-256 of every
+decoded coefficient of the 8 vector keys equals the one from `tools/check_ntru.py`, written
+separately from the specification); `degenerate_ntru_keys_are_refused` (zero, constant 2,
+2x^5, a small `h`, and 14 repeats of one value). Audit:
 `regression_degenerate_keys_are_refused` passes; `audit/poc/f05_rsa_prime_modulus.py` is
 refused at `encrypt`.
 
@@ -266,12 +280,12 @@ each, `audit/tests/key_check_cost.rs`). Almost all of it is the 3072-bit Fermat 
 the trial division. That is paid once per card read, not per file byte. They can only refuse, never accept
 something that was refused before. False refusal of a real key is below 2^-60 per check.
 
-**Remaining concerns (why "partly").** These are heuristics against *visibly* broken keys.
+**Remaining concerns.** These are heuristics against *visibly* broken keys.
 They cannot detect a key whose generator is dishonest: anyone who makes a key can make one
 that looks random and still leaks (e.g. keep a copy of the secret, or choose an RSA modulus
-with a 100-bit factor, or a higher prime power). **sntrup1277 keys are not checked**:
-decoding its packed public key needs the library's internal decoder; a degenerate `h`
-(e.g. a small constant) would leak the same way. Full validation of a key requires its
+with a 100-bit factor, or a higher prime power, or an NTRU Prime `h` built to leak with
+few repeats). The sntrup1277 check was added later, with its own decoder. Its cost is not
+re-measured; decoding 2067 bytes is far cheaper than the RSA checks. Full validation of a key requires its
 secret; the honest statement, now in SECURITY.md, is that a key is only as trustworthy as
 its owner.
 
@@ -386,7 +400,7 @@ Production code (changed):
 | `crates/ropework-core/src/card.rs` | RW-AUDIT-04 (`Card::is_allowed_name`, Cf/Zl/Zp list) |
 | `crates/ropework-core/src/keys.rs` | RW-AUDIT-05 (calls the checks) |
 | `crates/ropework-core/src/kem.rs` | RW-AUDIT-05 (declares the module) |
-| `crates/ropework-core/src/kem/sanity.rs` (new) | RW-AUDIT-05 (the checks) |
+| `crates/ropework-core/src/kem/sanity.rs` (new) | RW-AUDIT-05 (the checks, and the NTRU Prime decoder) |
 | `crates/ropework-core/Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock` | RW-AUDIT-05 (`crypto-bigint` 0.7.11), RW-AUDIT-01 (`tempfile` 3.27.0, non-wasm): both already locked by the workspace at those versions; `fuzz/Cargo.lock` gains `tempfile` and its 8 dependencies at the workspace's exact versions, resolved offline |
 | `plugins/ropework-plugin-macos-keychain`, `plugins/ropework-plugin-secret-service` | RW-AUDIT-06 |
 
@@ -454,7 +468,6 @@ with the lockfiles (`--locked`).
   handle), not run here; CI runs the workspace tests on Windows.
 * Linux: `O_TMPFILE` and the Secret Service plugin, not run here.
 * `Hold::Memory`'s wiping on growth is reasoned from the code, not observed.
-* sntrup1277 public keys are not checked (RW-AUDIT-05).
 
 ## Unresolved findings and residual risk
 
@@ -462,8 +475,8 @@ with the lockfiles (`--locked`).
   data before its signature is checked. Every interface that takes a sender now has a
   verified path, and the docs send senders there. Verified *streaming* awaits format 5,
   being designed separately.
-* **RW-AUDIT-05 (partial):** degenerate-key checks are heuristics. A dishonest key owner
-  can still publish a key that leaks; sntrup1277 keys aren't checked.
+* **RW-AUDIT-05 (heuristic):** degenerate-key checks are heuristics. A dishonest key owner
+  can still publish a key that leaks. All four key-sharing parts are now checked.
 * **Not findings, still risks:** the hardening items H1–H8 and H10 and the theoretical
   concerns T1–T5 in SECURITY_FINDINGS.md were out of this remediation's scope and are
   unchanged. Among them: a 255-stanza header costs about 1 s per key to reject (H8), and
