@@ -1,0 +1,178 @@
+theory RopeworkFormat5SenderKCI
+begin
+
+/*
+ * Proposed Ropework format 5 (docs/design/format-5.md): checking the sender of each block
+ * before it is released, while both sides stream.
+ *
+ *   header  = PREFIX5 || signed || n || stanzas           (one stanza, for Ben, here)
+ *   hsig    = ML-DSA(hsum) || SLH-DSA(hsum),  hsum over HEAD_LABEL, header and Ana's key
+ *   a1, a2  = KDF(TAG_KEY, s, PREFIX5 || c || pk || h),   h = hash of the header
+ *   tag_i   = HMAC-SHA-512(a1, x_i)[..16] || HMAC-SHA3-256(a2, x_i)[..16]
+ *   x_i     = u64(i) || u8(last) || C_i
+ *
+ * Ben accepts a block as Ana's only if Ana's two signatures on the header verify and the
+ * block's tag for Ben's stanza is right.
+ *
+ * The attacker is strong:
+ *
+ *   - They know the file key F and every data key: another recipient of the same file
+ *     may be the attacker. So the data encryption and the shared seals give no sender
+ *     guarantee, and are left out. The block content is a plain term chosen by the
+ *     attacker, and Ana tags whatever content the attacker asks for.
+ *   - A broken KEM gives up the private key of every recipient.
+ *   - A broken signature scheme gives up Ana's private key for it.
+ *   - A broken hash family gives the attacker the output of every HMAC computed with it,
+ *     by Ana or Ben, without knowing the input.
+ *
+ * Hashing the header for the signature is abstracted: Ana signs the header itself. A
+ * collision would need both SHA-512 and SHA3-512 broken, as in docs/proof.md section 4.
+ */
+
+builtins: xor
+
+functions:
+  pk1/1, enc1/2, dec1/2,   // ML-KEM-1024
+  pk2/1, enc2/2, dec2/2,   // HQC-5
+  pk3/1, enc3/2, dec3/2,   // RSA-3072 with OAEP
+  pk4/1, enc4/2, dec4/2,   // Streamlined NTRU Prime sntrup1277
+  spk1/1, sign1/2, verify1/3, ok/0,   // ML-DSA-87
+  spk2/1, sign2/2, verify2/3,         // SLH-DSA-SHA2-256s
+  sha2/2,                  // HMAC-SHA-512, cut: key, message
+  sha3/2                   // HMAC-SHA3-256, cut: key, message
+
+equations:
+  dec1(enc1(m, pk1(k)), k) = m,
+  dec2(enc2(m, pk2(k)), k) = m,
+  dec3(enc3(m, pk3(k)), k) = m,
+  dec4(enc4(m, pk4(k)), k) = m,
+  verify1(sign1(m, k), m, spk1(k)) = ok,
+  verify2(sign2(m, k), m, spk2(k)) = ok
+
+
+// Keys. Ben has one private key per KEM; Ana has one per signature scheme.
+
+rule Make_recipient:
+  let pk = <pk1(~k1), pk2(~k2), pk3(~k3), pk4(~k4)> in
+  [ Fr(~k1), Fr(~k2), Fr(~k3), Fr(~k4) ]
+  --[ Recipient(pk) ]->
+  [ !Private(pk, ~k1, ~k2, ~k3, ~k4), !Public(pk),
+    !Kem1(~k1), !Kem2(~k2), !Kem3(~k3), !Kem4(~k4), Out(pk) ]
+
+rule Make_sender:
+  let spk = <spk1(~d1), spk2(~d2)> in
+  [ Fr(~d1), Fr(~d2) ]
+  --[ Sender(spk) ]->
+  [ !Signer(spk, ~d1, ~d2), !Sig1(~d1), !Sig2(~d2), Out(spk) ]
+
+
+// Breaking algorithms. The attacker may use any of these, at any time, in any number.
+
+rule Break_ML_KEM: [ !Kem1(k) ] --[ Broken('ML-KEM') ]-> [ Out(k) ]
+rule Break_HQC:    [ !Kem2(k) ] --[ Broken('HQC') ]->    [ Out(k) ]
+rule Break_RSA:    [ !Kem3(k) ] --[ Broken('RSA') ]->    [ Out(k) ]
+rule Break_NTRU:   [ !Kem4(k) ] --[ Broken('NTRU') ]->   [ Out(k) ]
+rule Break_ML_DSA: [ !Sig1(d) ] --[ Broken('ML-DSA') ]-> [ Out(d) ]
+rule Break_SLH_DSA:[ !Sig2(d) ] --[ Broken('SLH-DSA') ]->[ Out(d) ]
+rule Break_SHA_2:  [ !Sha2(v) ] --[ Broken('SHA-2') ]->  [ Out(v) ]
+rule Break_SHA_3:  [ !Sha3(v) ] --[ Broken('SHA-3') ]->  [ Out(v) ]
+
+
+// Audit variant: Ben's private key file is stolen (no algorithm is broken).
+rule Reveal_recipient:
+  [ !Private(pk, k1, k2, k3, k4) ] --[ Revealed(pk) ]-> [ Out(<k1, k2, k3, k4>) ]
+
+// Ana starts a signed file for Ben: a stanza, the header signature, and Ben's tag keys.
+
+rule Send_header:
+  let c   = <enc1(~s1, p1), enc2(~s2, p2), enc3(~s3, p3), enc4(~s4, p4)>
+      pk  = <p1, p2, p3, p4>
+      s   = <~s1, ~s2, ~s3, ~s4>
+      hdr = <'ROPEWORK5', c, pk>
+      Y   = <'head', hdr, spk>
+      T   = <'ROPEWORK5', c, pk, hdr>
+      a1  = sha2('tag', <'1', s, T>) XOR sha3('tag', <'1', s, T>)
+      a2  = sha2('tag', <'2', s, T>) XOR sha3('tag', <'2', s, T>)
+  in
+  [ !Signer(spk, d1, d2), !Public(pk), Fr(~s1), Fr(~s2), Fr(~s3), Fr(~s4) ]
+  --[ SentHeader(spk, pk, hdr), TagKeys(spk, pk, hdr, a1, a2) ]->
+  [ !File(spk, pk, hdr, a1, a2),
+    Out(<hdr, sign1(Y, d1), sign2(Y, d2)>),
+    !Sha2(sha2('tag', <'1', s, T>)), !Sha3(sha3('tag', <'1', s, T>)),
+    !Sha2(sha2('tag', <'2', s, T>)), !Sha3(sha3('tag', <'2', s, T>)) ]
+
+// Ana tags any block the attacker asks for, in that file.
+
+rule Send_block:
+  [ !File(spk, pk, hdr, a1, a2), In(x) ]
+  --[ SentBlock(spk, pk, hdr, x) ]->
+  [ Out(<sha2(a1, x), sha3(a2, x)>), !Sha2(sha2(a1, x)), !Sha3(sha3(a2, x)) ]
+
+
+// Ben accepts a block as Ana's if her header signatures verify and his tag matches.
+
+rule Receive_block:
+  let pk  = <pk1(k1), pk2(k2), pk3(k3), pk4(k4)>
+      c   = <c1, c2, c3, c4>
+      s   = <dec1(c1, k1), dec2(c2, k2), dec3(c3, k3), dec4(c4, k4)>
+      hdr = <'ROPEWORK5', c, pk>
+      spk = <spk1(e1), spk2(e2)>
+      Y   = <'head', hdr, spk>
+      T   = <'ROPEWORK5', c, pk, hdr>
+      a1  = sha2('tag', <'1', s, T>) XOR sha3('tag', <'1', s, T>)
+      a2  = sha2('tag', <'2', s, T>) XOR sha3('tag', <'2', s, T>)
+  in
+  [ !Private(pk, k1, k2, k3, k4), !Signer(spk, e1, e2),
+    In(<hdr, g1, g2, x, t2, t3>) ]
+  --[ Equal(verify1(g1, Y, spk1(e1)), ok), Equal(verify2(g2, Y, spk2(e2)), ok),
+      Equal(t2, sha2(a1, x)), Equal(t3, sha3(a2, x)),
+      AcceptedBlock(spk, pk, hdr, x) ]->
+  [ ]
+
+/* Ben computes these HMACs for every header and block he is given, whether or not he then
+ * accepts them, so a broken hash family leaks them all. */
+rule Receive_hashes:
+  let pk  = <pk1(k1), pk2(k2), pk3(k3), pk4(k4)>
+      c   = <c1, c2, c3, c4>
+      s   = <dec1(c1, k1), dec2(c2, k2), dec3(c3, k3), dec4(c4, k4)>
+      hdr = <'ROPEWORK5', c, pk>
+      T   = <'ROPEWORK5', c, pk, hdr>
+      a1  = sha2('tag', <'1', s, T>) XOR sha3('tag', <'1', s, T>)
+      a2  = sha2('tag', <'2', s, T>) XOR sha3('tag', <'2', s, T>)
+  in
+  [ !Private(pk, k1, k2, k3, k4), In(<c, x>) ]
+  -->
+  [ !Sha2(sha2('tag', <'1', s, T>)), !Sha3(sha3('tag', <'1', s, T>)),
+    !Sha2(sha2('tag', <'2', s, T>)), !Sha3(sha3('tag', <'2', s, T>)),
+    !Sha2(sha2(a1, x)), !Sha3(sha3(a2, x)) ]
+
+
+restriction equal:
+  "All a b #i. Equal(a, b) @ i ==> a = b"
+
+
+
+lemma block_accepted:
+  exists-trace
+  "Ex spk pk hdr x #i #j. SentBlock(spk, pk, hdr, x) @ i
+     & AcceptedBlock(spk, pk, hdr, x) @ j
+     & not (Ex y #k. Broken(y) @ k)"
+
+/* KCI: with only Ben's stolen key, and no algorithm broken, a block Ana never tagged is
+ * accepted as Ana's, in a header Ana really signed. */
+lemma stolen_recipient_key_allows_forgery:
+  exists-trace
+  "Ex spk pk hdr x #j #r. AcceptedBlock(spk, pk, hdr, x) @ j
+     & not (Ex #i. SentBlock(spk, pk, hdr, x) @ i)
+     & Revealed(pk) @ r
+     & (Ex #h. SentHeader(spk, pk, hdr) @ h)
+     & not (Ex y #k. Broken(y) @ k)"
+
+/* Without the theft (and nothing broken), the same forgery is impossible. */
+lemma no_forgery_without_theft_or_breaks:
+  "All spk pk hdr x #j. AcceptedBlock(spk, pk, hdr, x) @ j ==>
+     (Ex #i. SentBlock(spk, pk, hdr, x) @ i & i < j)
+     | (Ex #r. Revealed(pk) @ r)
+     | (Ex y #k. Broken(y) @ k)"
+
+end
