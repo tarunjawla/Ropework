@@ -35,6 +35,17 @@ model lets the attacker break those KEMs separately at any time, so every such
 combination is covered: the proof allows any set of KEMs to be broken alongside one hash
 family.
 
+## Proposed format 5: checking the sender while streaming
+
+[`format5_sender.spthy`](format5_sender.spthy) models a **proposal**, not the current
+format: a signed header plus a tag for each recipient on every block, so a reader can check
+the sender of each block before releasing it
+([docs/design/format-5.md](../docs/design/format-5.md)). All six of its lemmas are
+verified in about 150 seconds. The main one, `block_authentic`, says every block Ben
+accepts as Ana's was tagged by Ana, for Ben, in that file, unless both signature schemes,
+all four KEMs or both hash families are broken, even if the attacker knows the file key.
+It isn't run in CI until format 5 is adopted.
+
 ## What it doesn't show
 
 This is a symbolic model. It checks the *structure* of the combiner against an attacker who
