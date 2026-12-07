@@ -69,6 +69,13 @@ These are the four KEM public keys in the order of section 2, then the two signa
 public keys. `pk3` is the RSA modulus, big-endian, with its top bit set. The public key
 file is `"ROPEWPUB" || 0x00 0x03 || pk`.
 
+A reader should refuse public keys whose parts are degenerate in a way that lets anyone,
+not only the owner, recover a shared secret: Ropework refuses an ML-KEM `t` in which any
+value appears more than 16 times among its 1024 coefficients, an HQC `s` with fewer than
+n/4 or more than 3n/4 bits set, and an RSA modulus that is even, prime (by Fermat's test
+with base 2), a square, or divisible by a prime below 50 000. A real key passes these
+checks with overwhelming probability. They don't change the format.
+
 The fingerprint of a public key is `SHA-512(pk)[..16] || SHA3-256(pk)[..16]`, shown as
 16 groups of 4 hexadecimal characters.
 
@@ -282,6 +289,10 @@ for the others. Only a signature shows that the contents are what the sender wro
    decrypting the block.
 5. Reject an empty last block unless it is block 0.
 6. If `signed` is 1, reject the file if the data is shorter than `SIGNATURE`.
+   If the reader requires a particular sender and `signed` is 0, reject the file before
+   releasing any data. `signed` is authenticated only through the data keys, so check the
+   first block's seal before acting on it: if the seal fails, the file is damaged (a signed
+   file with `signed` changed to 0), not from another sender.
 7. Release no data until every block has passed. Blocks may be written to a temporary
    file as they pass. Delete that file if any later block fails. If the data must be
    streamed, as to a pipe, the reader must be told to discard it on failure.
