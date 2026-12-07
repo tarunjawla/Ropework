@@ -1,0 +1,11 @@
+open_file: exit 0, executions 3294, cov: 2757
+open_signed_file: exit 0, executions 3447, cov: 3497
+read_keys: exit 0, executions 22369918, cov: 41
+read_cards: exit 0, executions 21474179, cov: 50
+seal_semantics: exit 0, executions 991, cov: 3049
+open_multi: exit 0, executions 337, cov: 3623
+open_v3: exit 0, executions 713, cov: 4669
+ffi_boundary: exit 0, executions 1550, cov: 3241
+read_keys (seeded): exit 0, executions 5231, cov: 3803
+read_cards (seeded): exit 0, executions 4948, cov: 2553
+done
