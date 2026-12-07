@@ -1,0 +1,45 @@
+[package]
+name = "ropework-audit-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+ropework-core = { path = "../../crates/ropework-core" }
+ropework-ffi = { path = "../../crates/ropework-ffi" }
+ropework-audit = { path = ".." }
+
+# Separate from the main workspace and from the project's own fuzz/ directory.
+[workspace]
+
+[[bin]]
+name = "seal_semantics"
+path = "fuzz_targets/seal_semantics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_multi"
+path = "fuzz_targets/open_multi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_v3"
+path = "fuzz_targets/open_v3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffi_boundary"
+path = "fuzz_targets/ffi_boundary.rs"
+test = false
+doc = false
+bench = false
