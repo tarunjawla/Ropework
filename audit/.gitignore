@@ -1,0 +1,4 @@
+target/
+*.key
+!fixtures/*.key
+!fuzz/seeds/*.key
