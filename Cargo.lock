@@ -712,6 +712,7 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "chacha20",
+ "crypto-bigint",
  "ctr",
  "getrandom",
  "hmac",
@@ -726,6 +727,7 @@ dependencies = [
  "slh-dsa",
  "sntrup-kem",
  "subtle",
+ "tempfile",
  "zeroize",
 ]
 
