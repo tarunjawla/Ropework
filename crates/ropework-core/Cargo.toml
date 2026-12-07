@@ -14,6 +14,8 @@ categories = ["cryptography"]
 aes = "0.9.4"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 chacha20 = "0.10.2"
+# Big-number arithmetic, only to check that RSA public keys aren't degenerate.
+crypto-bigint = { version = "0.7.11", default-features = false }
 ctr = "0.10.1"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hmac = "0.13.0"
@@ -37,6 +39,8 @@ zeroize = "1.9.2"
 # The main RSA library can't run in a browser, so the web demo uses another one.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 aws-lc-rs = "1.19.0"
+# Anonymous temporary files for `decrypt_verified` (Hold::TemporaryFile).
+tempfile = "3.27.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
