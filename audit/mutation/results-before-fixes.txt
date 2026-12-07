@@ -1,0 +1,18 @@
+baseline: pass (86 s)
+M01 killed (11 s)                block seal not checked at all
+M02 killed (11 s)                only the SHA-2 half of the block seal is compared
+M03 killed (11 s)                `last` flag left out of every seal (truncation undetectable)
+M04 killed (19 s)                block index left out of every seal (reordering undetectable)
+M05 SURVIVED (72 s)              empty trailing block accepted
+M06 killed (72 s)                header not bound into the data keys (both sides)
+M07 SURVIVED (73 s)              signed file with short data accepted (signature length unchecked)
+M08 killed (12 s)                signature verification result ignored
+M09 killed (11 s)                unsigned file accepted when a sender is required
+M10 killed (21 s)                only ML-DSA verified (SLH-DSA ignored)
+M11 killed (20 s)                RSA fallback fixed (all zero) instead of random
+M12 SURVIVED (79 s)              stanza loop stops at the first match (timing reveals position)
+M13 killed (12 s)                KDF drops the SHA-3 half
+M14 killed (24 s)                every block marked last on both sides
+M15 killed (13 s)                stanza seal not checked (first stanza always used)
+M16 SURVIVED (80 s)              recipient public key left out of the wrap transcript (both sides)
+total 628 s
