@@ -26,9 +26,14 @@ They are in [`plugins/`](../plugins). Copy the ones you need to a folder on your
 | `aws-kms` | key ID, ARN or alias | AWS CLI v2 and credentials. For an HSM, a KMS key in a CloudHSM key store |
 | `gcp-kms` | full key name, `projects/…/cryptoKeys/…` | `gcloud`. For an HSM, a key with `--protection-level hsm` |
 | `vault` | transit key name | `vault`, `VAULT_ADDR` and a token. `VAULT_TRANSIT_MOUNT` if not `transit` |
-| `macos-keychain` | item name | macOS |
-| `secret-service` | item name | Linux desktop keyring and `secret-tool` |
+| `macos-keychain` | item name, new for each key | macOS |
+| `secret-service` | item name, new for each key | Linux desktop keyring and `secret-tool` |
 | `yubikey` | slot, `1` or `2` | `ykman`, and a slot set up with `ykman otp chalresp --generate --touch 2` |
+
+The keychain and keyring plugins keep the unlock key in an item named by the argument
+(`ropework` if there is none). Each key needs its own item: they refuse to replace one,
+because it would make the key it unlocks impossible to open. So when you rotate a key, give
+the new one a new name, such as `--lock-with macos-keychain:me-2`.
 
 **They are tested only through the protocol, with a stand-in service, not against the real
 services.** Read one before relying on it, and try it with a test key first: if a plugin
