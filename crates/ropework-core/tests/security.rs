@@ -19,6 +19,7 @@ const BLOCK: usize = 65536 + 64;
 const ML_KEM_T: std::ops::Range<usize> = PREFIX_LEN..PREFIX_LEN + 1536;
 const HQC_S: std::ops::Range<usize> = PREFIX_LEN + 1568 + 32..PREFIX_LEN + 1568 + 7237;
 const RSA_N: std::ops::Range<usize> = PREFIX_LEN + 8805..PREFIX_LEN + 8805 + 384;
+const NTRU_H: std::ops::Range<usize> = PREFIX_LEN + 9189..PREFIX_LEN + 9189 + 2067;
 
 static ANA: LazyLock<SecretKey> = LazyLock::new(|| SecretKey::generate().unwrap());
 static BEN: LazyLock<SecretKey> = LazyLock::new(|| SecretKey::generate().unwrap());
@@ -177,7 +178,7 @@ fn hex(text: &str) -> Vec<u8> {
 // the key's owner) can recover that part's secret from a file, are refused.
 #[test]
 fn rw_audit_05_degenerate_public_keys_are_refused() {
-    let degenerate: [(&str, Change); 7] = [
+    let degenerate: [(&str, Change); 8] = [
         // ML-KEM with t = 0: the message is sent almost in the clear.
         ("ML-KEM t = 0", Box::new(|k: &mut [u8]| k[ML_KEM_T].fill(0))),
         // Every coefficient of t equal to 1.
@@ -218,6 +219,12 @@ fn rw_audit_05_degenerate_public_keys_are_refused() {
         (
             "RSA even",
             Box::new(|k: &mut [u8]| k[RSA_N.end - 1] &= 0xfe),
+        ),
+        // NTRU Prime with every byte zero: h is the constant -(q-1)/2, so the ciphertext
+        // Round(hr) shows r.
+        (
+            "NTRU Prime h constant",
+            Box::new(|k: &mut [u8]| k[NTRU_H].fill(0)),
         ),
     ];
     for (what, change) in degenerate {
