@@ -13,6 +13,7 @@ use crate::Error;
 #[cfg_attr(target_arch = "wasm32", path = "kem/rsa_web.rs")]
 mod rsa;
 pub(crate) use rsa::Rsa;
+pub(crate) mod sanity;
 
 /// A 32-byte secret that is wiped from memory when dropped.
 pub(crate) type Secret = Zeroizing<[u8; 32]>;
