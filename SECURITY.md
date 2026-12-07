@@ -68,8 +68,9 @@ timing protection, which doesn't matter there because its keys are thrown away.
   alphabets), so the fingerprint, not the name, identifies a key.
 - **Public keys** are checked when read. Parts whose secret anyone could recover from a
   file are refused: an ML-KEM key whose `t` is degenerate, an HQC key whose `s` has far too
-  few or too many bits set, and an RSA modulus that is even, prime, a square, or has a
-  factor below 50 000. These checks catch broken keys, not dishonest ones: whoever makes a
+  few or too many bits set, an RSA modulus that is even, prime, a square, or has a
+  factor below 50 000, and an NTRU Prime key whose `h` repeats a value more than 13 times.
+  These checks catch broken keys, not dishonest ones: whoever makes a
   key can always make one that leaks, so a key is only as trustworthy as its owner.
 - **Revocations** are signed by the key they revoke, and include it in what is signed, so
   only the key's owner can make one and it can't be moved to another key. They only help
