@@ -49,7 +49,8 @@ impl PublicKey {
         // Refuse parts whose secret anyone could recover from a file (audit RW-AUDIT-05).
         let sound = sanity::ml_kem_is_sound(ml_kem)
             && sanity::hqc_is_sound(hqc)
-            && sanity::rsa_is_sound(rsa);
+            && sanity::rsa_is_sound(rsa)
+            && sanity::ntru_is_sound(ntru);
         if !sound {
             return Err(Error::InvalidKey);
         }
