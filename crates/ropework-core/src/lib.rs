@@ -28,8 +28,8 @@ mod timing;
 
 pub use card::{Card, MAX_NAME, Reason, Revocation, Status, is_revocation, revoke};
 pub use file::{
-    FileInfo, MAX_RECIPIENTS, Opened, decrypt, decrypt_stream, decrypt_stream_any, encrypt,
-    encrypt_stream, find_key, inspect,
+    FileInfo, Hold, MAX_RECIPIENTS, Opened, decrypt, decrypt_stream, decrypt_stream_any,
+    decrypt_verified, decrypt_verified_any, encrypt, encrypt_stream, find_key, inspect,
 };
 pub use keys::{PublicKey, SecretKey};
 pub use plugin::PluginLock;
