@@ -72,8 +72,10 @@ file is `"ROPEWPUB" || 0x00 0x03 || pk`.
 A reader should refuse public keys whose parts are degenerate in a way that lets anyone,
 not only the owner, recover a shared secret: Ropework refuses an ML-KEM `t` in which any
 value appears more than 16 times among its 1024 coefficients, an HQC `s` with fewer than
-n/4 or more than 3n/4 bits set, and an RSA modulus that is even, prime (by Fermat's test
-with base 2), a square, or divisible by a prime below 50 000. A real key passes these
+n/4 or more than 3n/4 bits set, an RSA modulus that is even, prime (by Fermat's test
+with base 2), a square, or divisible by a prime below 50 000, and an NTRU Prime `h` (decoded
+with the specification's Decode) in which any value appears more than 13 times among its
+1277 coefficients. A real key passes these
 checks with overwhelming probability. They don't change the format.
 
 The fingerprint of a public key is `SHA-512(pk)[..16] || SHA3-256(pk)[..16]`, shown as
