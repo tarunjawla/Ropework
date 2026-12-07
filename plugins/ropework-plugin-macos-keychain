@@ -3,7 +3,8 @@
 #
 #   ropework keygen --out me --lock-with macos-keychain:me
 #
-# The argument names the keychain item (letters, digits, dot, dash and underscore). The
+# The argument names the keychain item (letters, digits, dot, dash and underscore), which
+# must not exist yet: each key needs its own, and an existing item is never replaced. The
 # keychain unlocks with your login, so the key file opens without a passphrase while you
 # are logged in, and not on another computer.
 set -eu
@@ -14,9 +15,21 @@ case $account in
 esac
 case "${1:-}" in
   wrap)
+    # Never replace an item: it may hold the key to another private key file, which would
+    # then be lost for good. Each key needs an item of its own.
+    if security find-generic-password -s ropework -a "$account" >/dev/null 2>&1; then
+      echo "the keychain already has an item named $account, which may unlock another key: choose another name" >&2
+      exit 1
+    fi
     # Commands go to security on standard input, so the key never appears on a command line.
-    printf 'add-generic-password -U -s ropework -a %s -w %s\n' "$account" "$line" |
+    printf 'add-generic-password -s ropework -a %s -w %s\n' "$account" "$line" |
       security -i >/dev/null
+    # security -i doesn't report a failed command in its exit status, so read the item back.
+    stored=$(security find-generic-password -s ropework -a "$account" -w) || exit 1
+    if [ "$stored" != "$line" ]; then
+      echo "the keychain didn't keep the key in the item $account" >&2
+      exit 1
+    fi
     printf 'keychain:%s' "$account" | base64
     ;;
   unwrap)
