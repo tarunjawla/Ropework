@@ -68,7 +68,7 @@ any expenses. Suggested tasks, with effort estimates to adjust:
 | 3 | Format 5 test vectors and the Python second implementation | Vectors reproduced by two implementations | 5–8 |
 | 4 | Compliant NTRU Prime: switch the library (or carry a patched copy), key card version 5, `ropework key upgrade`, migration guide | Keys and files that match the specification | 8–12 |
 | 5 | Prepare for and support the audit: scope, answer questions, fix findings, re-test | Published audit report with fixes | 10–15 |
-| 6 | Remaining hardening from the internal audit (H1–H10), checks on NTRU Prime public keys, plugin tests on real Linux and Windows | Closed findings | 5–8 |
+| 6 | Remaining hardening from the internal audit (H1–H10), plugin tests on real Linux and Windows | Closed findings | 4–7 |
 | 7 | Stable 1.0 format, documentation, packaging for crates.io, Homebrew and winget | 1.0 release | 5–8 |
 
 Rate: _your cost-recovery day rate_. Expenses: probably none, or CI time. If NLnet's
