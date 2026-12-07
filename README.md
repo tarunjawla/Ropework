@@ -164,6 +164,9 @@ encrypt_stream(&[&ben.public_key(), &cleo.public_key()], Some(&ana), input, outp
 
 `Card` reads key cards and their status, `revoke` makes revocations, and
 `decrypt_stream_any`, `find_key` and `inspect` help with several keys and unknown files.
+To accept a file only from a particular sender, use `decrypt_verified`: it releases the
+data only once the signature is checked. `decrypt_stream` writes a signed file's data
+before its signature can be checked.
 
 ## Use it from C, Python and other languages
 
