@@ -2,8 +2,9 @@
 
 Everything an independent reviewer needs to audit Ropework, in one place. It is written
 for a security firm or a volunteer cryptographer. It is also the basis for applying for
-funded audits, for example through OSTIF ([draft application](ostif-application.md), not
-yet sent).
+funded audits. Drafts, none sent yet: [NLnet](nlnet-application.md) (the best fit for now),
+[OTF Security Lab](otf-application.md), and [OSTIF](ostif-application.md) (for later, once
+Ropework has users).
 
 ## 1. What Ropework claims
 
