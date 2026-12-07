@@ -79,6 +79,14 @@ pub struct Card {
 }
 
 impl Card {
+    /// Whether a card may have this name: at most [`MAX_NAME`] bytes, with no character
+    /// that could rewrite, reorder or hide what is shown, such as controls, bidirectional
+    /// overrides, invisible characters, and line or paragraph separators.
+    #[must_use]
+    pub fn is_allowed_name(name: &str) -> bool {
+        name.len() <= MAX_NAME && !name.chars().any(hides_or_moves_text)
+    }
+
     /// Make a signed card for `key`. Times are in seconds since 1970 (UTC).
     pub fn new(
         key: &SecretKey,
@@ -286,13 +294,52 @@ fn read_revocation(key: &PublicKey, statement: &[u8]) -> Result<Revocation, Erro
     })
 }
 
-/// Names are shown in terminals, so control characters, which could rewrite what is on
-/// screen, are refused.
+/// Names are shown in terminals and other programs, so characters that could rewrite,
+/// reorder or hide what is on screen are refused. See [`Card::is_allowed_name`].
 fn check_name(name: &str) -> Result<(), Error> {
-    if name.len() > MAX_NAME || name.chars().any(char::is_control) {
+    if !Card::is_allowed_name(name) {
         return Err(Error::InvalidKey);
     }
     Ok(())
+}
+
+/// Whether `c` can change how the text around it is shown without being visible itself:
+/// controls (Unicode category Cc), line and paragraph separators (Zl, Zp), and format
+/// characters (Cf), which include the bidirectional overrides and isolates and invisible
+/// characters such as U+200B and U+FEFF. The zero-width non-joiner and joiner (U+200C,
+/// U+200D) are allowed: Persian, the Indic scripts and emoji need them to be written
+/// correctly, and they can't reorder or break a line.
+///
+/// The format characters are listed by hand (Unicode 16.0, category Cf), as the standard
+/// library has no table of categories.
+fn hides_or_moves_text(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}'
+                | '\u{00AD}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{180E}'
+                | '\u{200B}'
+                | '\u{200E}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
 }
 
 fn read_u64(bytes: &[u8]) -> Result<(u64, &[u8]), Error> {
