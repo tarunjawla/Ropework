@@ -126,6 +126,13 @@ fn pad(keys: &Keys, data: &[u8]) -> Zeroizing<[u8; 32]> {
 ///
 /// Blocks are written as they are checked, so a file that was cut short is only noticed at
 /// the end. **If this returns an error, discard everything written to `output`.**
+///
+/// **With a `sender`, use [`decrypt_verified`] instead**, unless you must have the data
+/// before the end of the file. A signature can only be checked once all the data has been
+/// read, so this function **writes a signed file's data to `output` before its signature
+/// is checked**: until it returns `Ok`, that data may come from anyone, and it is all there
+/// even when the result is [`Error::WrongSender`]. (A file that isn't signed at all is
+/// refused before anything is written.)
 pub fn decrypt_stream(
     key: &SecretKey,
     sender: Option<&PublicKey>,
@@ -147,24 +154,31 @@ pub struct Opened {
 /// Like [`decrypt_stream`], but tries each of `keys`, for when you have several keys and
 /// don't know which one a file was encrypted for. Files don't name their recipients, so
 /// the only way to find out is to try.
+///
+/// Like [`decrypt_stream`], this writes a signed file's data before checking its
+/// signature. With a `sender`, use [`decrypt_verified_any`] instead.
 pub fn decrypt_stream_any(
     keys: &[&SecretKey],
     sender: Option<&PublicKey>,
     mut input: impl Read,
     mut output: impl Write,
 ) -> Result<Opened, Error> {
-    let (header, held) = find_header_key(keys, &mut input)?;
+    let (header, held) = find_header_key(keys, &mut input, false)?;
     let key = keys[header.key];
     let mut input = held.chain(input);
     if !header.signed {
+        // The header says the file isn't signed, so a required sender can't have signed it:
+        // refuse before releasing any of its data. That byte is authenticated only by the
+        // first block's seal (the data keys depend on the whole header), so check that seal
+        // first: a signed file whose byte was changed is damaged, not from someone else.
+        if sender.is_some() {
+            return Err(refuse_unsigned(&header.keys, input));
+        }
         read_blocks(&header.keys, input, output)?;
-        return match sender {
-            Some(_) => Err(Error::WrongSender),
-            None => Ok(Opened {
-                key: header.key,
-                signed: false,
-            }),
-        };
+        return Ok(Opened {
+            key: header.key,
+            signed: false,
+        });
     }
 
     let mut summary = sender.map(|sender| header.summary(key, sender));
@@ -190,9 +204,120 @@ pub fn decrypt_stream_any(
     })
 }
 
+/// Where [`decrypt_verified`] keeps a file's data until every check has passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// In memory, wiped afterwards. A file with more than `limit` bytes of data is refused
+    /// with `Error::Io(ErrorKind::FileTooLarge)`, and nothing is released.
+    Memory {
+        /// The most data to hold, in bytes.
+        limit: usize,
+    },
+    /// In a temporary file in the system's temporary folder that has no name, can be read
+    /// only by this user, and is deleted by the system when it is closed, even if the
+    /// program crashes. The data reaches the disk, where it isn't wiped: use
+    /// [`Hold::Memory`] if that matters. Not available in browsers.
+    #[cfg(not(target_arch = "wasm32"))]
+    TemporaryFile,
+}
+
+/// Decrypt a file, and write its data to `output` only once every block, and the
+/// signature of `sender` if one is given, has been checked.
+///
+/// **This is the function to use with a `sender`.** If any check fails, nothing at all is
+/// written to `output`, and the held data is discarded. The data is held as `hold` says
+/// until then, so it is released only at the end of the file; use [`decrypt_stream`] if
+/// you need it sooner and can throw away what you were given.
+///
+/// Returns whether the file is signed, **which proves nothing unless you gave a
+/// `sender`**.
+pub fn decrypt_verified(
+    key: &SecretKey,
+    sender: Option<&PublicKey>,
+    input: impl Read,
+    output: impl Write,
+    hold: Hold,
+) -> Result<bool, Error> {
+    decrypt_verified_any(&[key], sender, input, output, hold).map(|opened| opened.signed)
+}
+
+/// Like [`decrypt_verified`], but tries each of `keys`, as [`decrypt_stream_any`] does.
+pub fn decrypt_verified_any(
+    keys: &[&SecretKey],
+    sender: Option<&PublicKey>,
+    input: impl Read,
+    mut output: impl Write,
+    hold: Hold,
+) -> Result<Opened, Error> {
+    match hold {
+        Hold::Memory { limit } => {
+            let mut held = InMemory {
+                data: Zeroizing::new(Vec::new()),
+                limit,
+            };
+            let opened = decrypt_stream_any(keys, sender, input, &mut held)?;
+            output.write_all(&held.data)?;
+            output.flush()?;
+            Ok(opened)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Hold::TemporaryFile => {
+            use std::io::{Seek, SeekFrom};
+            // Created readable only by this user, and already without a name, so nothing
+            // else can open it and the system deletes it when it is closed.
+            let mut held = tempfile::tempfile()?;
+            let opened = decrypt_stream_any(keys, sender, input, &mut held)?;
+            held.seek(SeekFrom::Start(0))?;
+            let mut buffer = Zeroizing::new(vec![0; BLOCK]);
+            loop {
+                let len = fill(&mut held, &mut buffer)?;
+                output.write_all(&buffer[..len])?;
+                if len < buffer.len() {
+                    break;
+                }
+            }
+            output.flush()?;
+            Ok(opened)
+        }
+    }
+}
+
+/// Data held in memory, up to a limit. It grows by copying into a new buffer, so that the
+/// old one is wiped rather than freed with the data still in it.
+struct InMemory {
+    data: Zeroizing<Vec<u8>>,
+    limit: usize,
+}
+
+impl Write for InMemory {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let len = self
+            .data
+            .len()
+            .checked_add(data.len())
+            .filter(|&len| len <= self.limit)
+            .ok_or_else(|| std::io::Error::from(ErrorKind::FileTooLarge))?;
+        if len > self.data.capacity() {
+            let room = len
+                .max(self.data.capacity().saturating_mul(2))
+                .min(self.limit);
+            let mut bigger = Zeroizing::new(Vec::with_capacity(room));
+            bigger.extend_from_slice(&self.data);
+            self.data = bigger;
+        }
+        self.data.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Find which of `keys`, if any, opens a file, reading only as much as needed.
 pub fn find_key(keys: &[&SecretKey], mut input: impl Read) -> Result<Option<usize>, Error> {
-    match find_header_key(keys, &mut input) {
+    // Nothing reads the data afterwards, so the key must be checked here, even alone.
+    match find_header_key(keys, &mut input, true) {
         Ok((header, _)) => Ok(Some(header.key)),
         Err(Error::DecryptionFailed) => Ok(None),
         Err(error) => Err(error),
@@ -277,9 +402,13 @@ fn read_start(input: &mut impl Read) -> Result<(Vec<u8>, u8, bool), Error> {
 /// Read the header of a format 4 or format 3 file, and find which key opens it.
 ///
 /// Also returns any data read past the header, which the caller must read first.
+///
+/// For format 3, a single candidate is only checked against the first block if
+/// `check_alone` is set; otherwise the caller must read the data, which checks it.
 fn find_header_key(
     candidates: &[&SecretKey],
     input: &mut impl Read,
+    check_alone: bool,
 ) -> Result<(Header, Held), Error> {
     if candidates.is_empty() {
         return Err(Error::DecryptionFailed);
@@ -318,8 +447,8 @@ fn find_header_key(
     }
 
     // Format 3 has no way to tell whether a key is the right one except by opening the
-    // first block. With only one key, there is nothing to choose, so that is left to the
-    // normal reading of the data.
+    // first block. With only one key, there is nothing to choose, so when the data is read
+    // next, that is left to the normal reading of the data.
     let rest = HEADER_V3 - bytes.len();
     read_more(input, &mut bytes, rest)?;
     let keys_for = |key: &SecretKey| -> Result<Keys, Error> {
@@ -330,7 +459,7 @@ fn find_header_key(
             &[&bytes, &key.public_key().0],
         ))
     };
-    if candidates.len() == 1 {
+    if candidates.len() == 1 && !check_alone {
         let keys = keys_for(candidates[0])?;
         return Ok((header(0, keys, bytes), Cursor::default()));
     }
@@ -461,6 +590,25 @@ fn read_blocks(keys: &Keys, input: impl Read, mut output: impl Write) -> Result<
         Ok(output.write_all(data)?)
     })?;
     Ok(output.flush()?)
+}
+
+/// The error for an unsigned file when a sender is required: `WrongSender` if the first
+/// block's seal, and so the header, is intact, `DecryptionFailed` if not. Reads at most the
+/// first block and the read-ahead, and writes nothing.
+fn refuse_unsigned(keys: &Keys, input: impl Read) -> Error {
+    let first = for_each_block(input, BLOCK + SEAL, |index, last, block| {
+        let Some(split) = block.len().checked_sub(SEAL) else {
+            return Err(Error::DecryptionFailed);
+        };
+        let (data, seal) = block.split_at_mut(split);
+        // Stop after the first block either way.
+        Err(if open(keys, index, last, data, seal) {
+            Error::WrongSender
+        } else {
+            Error::DecryptionFailed
+        })
+    });
+    first.err().unwrap_or(Error::DecryptionFailed)
 }
 
 /// Split `input` into pieces of `size` bytes, and tell `handle` which piece is the last.
@@ -723,5 +871,65 @@ pub(crate) mod tests {
         let mut through_ciphers = *file_key().clone();
         lock(&keys, 0, true, &mut through_ciphers);
         assert_ne!(through_ciphers, *pad(&keys, file_key().as_slice()));
+    }
+
+    // The three tests below check rules that the audit's mutation testing could break
+    // without any other test noticing (audit/SECURITY_AUDIT_REPORT.md, section 8).
+
+    #[test]
+    fn a_stanza_binds_the_recipient_key() {
+        // SPEC section 5: the wrap keys' transcript is PREFIX || c || pk, so a stanza can't
+        // be presented as made for a different key.
+        let ben = SecretKey::generate().unwrap();
+        let made = stanza(&ben.public_key(), &file_key()).unwrap();
+        let (ciphertexts, rest) = made.split_at(CIPHERTEXTS);
+        let (wrapped, given) = rest.split_at(32);
+        let secrets = decapsulate(&ben, ciphertexts).unwrap();
+        let recipient = &ben.public_key().0;
+        let keys = derive(WRAP, &secrets.each_ref(), &[PREFIX, ciphertexts, recipient]);
+        assert_eq!(seal(&keys, 0, true, wrapped), given);
+        assert_eq!(*pad(&keys, wrapped), *file_key());
+        let unbound = derive(WRAP, &secrets.each_ref(), &[PREFIX, ciphertexts]);
+        assert_ne!(seal(&unbound, 0, true, wrapped), given);
+    }
+
+    fn header_for(key: &SecretKey, signed: u8) -> (Vec<u8>, Keys) {
+        let made = stanza(&key.public_key(), &file_key()).unwrap();
+        let header = [PREFIX.as_slice(), &[signed, 1], &made].concat();
+        let keys = derive(DATA, &[&file_key()], &[&header]);
+        (header, keys)
+    }
+
+    #[test]
+    fn a_signed_file_shorter_than_a_signature_is_refused() {
+        // Correctly sealed, marked signed, but too short to hold a signature (SPEC section
+        // 9, step 6).
+        let ben = SecretKey::generate().unwrap();
+        let (header, keys) = header_for(&ben, 1);
+        for len in [0, 1, SIGNATURE - 1] {
+            let mut file = header.clone();
+            write_blocks(&keys, pattern(len, 3).as_slice(), &mut file).unwrap();
+            let mut opened = Vec::new();
+            let result = decrypt_stream_any(&[&ben], None, file.as_slice(), &mut opened);
+            assert_eq!(result, Err(Error::DecryptionFailed), "{len}");
+            assert!(opened.is_empty(), "{len}");
+        }
+    }
+
+    #[test]
+    fn an_empty_block_after_the_first_is_refused() {
+        // SPEC section 9, step 5: only block 0 may be empty, so each file has one encoding.
+        let ben = SecretKey::generate().unwrap();
+        let (header, keys) = header_for(&ben, 0);
+        let mut first = pattern(BLOCK, 4);
+        let mut file = header.clone();
+        let seal_first = lock(&keys, 0, false, &mut first);
+        file.extend([first.as_slice(), &seal_first].concat());
+        file.extend(lock(&keys, 1, true, &mut []));
+        assert_eq!(decrypt(&ben, &file).unwrap_err(), Error::DecryptionFailed);
+        // The same data, encoded as the writer does, opens.
+        let mut honest = header;
+        write_blocks(&keys, pattern(BLOCK, 4).as_slice(), &mut honest).unwrap();
+        assert_eq!(*decrypt(&ben, &honest).unwrap(), pattern(BLOCK, 4));
     }
 }
