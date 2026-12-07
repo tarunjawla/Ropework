@@ -79,8 +79,9 @@ In priority order (full scope and questions in docs/audit/README.md):
 - Fuzzing under AddressSanitizer on x86-64 and ARM64, dudect-style timing tests, and
   mutation testing.
 - An internal adversarial audit (audit/) that found 6 issues: 2 medium and 4 low. All are
-  fixed, one of them partly, each with a regression test. It found no way to read a file
-  without the key, forge a file, or recover a key.
+  fixed, each with a regression test; the public-key checks are heuristics that catch
+  visibly broken keys. It found no way to read a file without the key, forge a file, or
+  recover a key.
 - Two bugs found in a dependency, RustCrypto's NTRU Prime crate: an out-of-bounds read on
   ARM64, and a wrong reduction constant, reported as
   https://github.com/RustCrypto/KEMs/issues/437.
