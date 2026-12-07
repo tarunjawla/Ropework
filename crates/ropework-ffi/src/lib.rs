@@ -24,8 +24,17 @@ pub struct RwBytes {
 }
 
 impl RwBytes {
-    fn from_vec(bytes: Vec<u8>) -> Self {
-        let boxed = bytes.into_boxed_slice();
+    fn from_vec(mut bytes: Vec<u8>) -> Self {
+        // `into_boxed_slice` moves the bytes to a smaller allocation when there is spare
+        // capacity, and frees the old one without wiping it. The bytes are often secret, so
+        // copy them to an exact-size buffer and wipe the original instead.
+        let boxed: Box<[u8]> = if bytes.len() == bytes.capacity() {
+            bytes.into_boxed_slice()
+        } else {
+            let exact = Box::from(bytes.as_slice());
+            bytes.zeroize();
+            exact
+        };
         let len = boxed.len();
         Self {
             data: Box::into_raw(boxed).cast(),
