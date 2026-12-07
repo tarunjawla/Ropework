@@ -4,7 +4,7 @@ use sha2::{Digest, Sha512};
 use sha3::Sha3_256;
 use zeroize::Zeroizing;
 
-use crate::kem::{Hqc, Kem, MlKem, Ntru, Rsa};
+use crate::kem::{Hqc, Kem, MlKem, Ntru, Rsa, sanity};
 use crate::sign::{self, SignKey};
 use crate::{Error, passphrase};
 
@@ -45,8 +45,15 @@ impl PublicKey {
             return Err(Error::InvalidKey);
         }
         let key = Self(key.to_vec());
-        // Using each key-sharing part once confirms that all four are valid.
         let [ml_kem, hqc, rsa, ntru, _] = key.parts();
+        // Refuse parts whose secret anyone could recover from a file (audit RW-AUDIT-05).
+        let sound = sanity::ml_kem_is_sound(ml_kem)
+            && sanity::hqc_is_sound(hqc)
+            && sanity::rsa_is_sound(rsa);
+        if !sound {
+            return Err(Error::InvalidKey);
+        }
+        // Using each key-sharing part once confirms that all four can be used.
         MlKem::encapsulate(ml_kem)?;
         Hqc::encapsulate(hqc)?;
         Rsa::encapsulate(rsa)?;
