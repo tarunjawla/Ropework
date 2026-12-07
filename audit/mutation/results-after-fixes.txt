@@ -1,0 +1,37 @@
+# Mutation results after remediation. Run 1: the fixed tree before decrypt_verified and the
+# first-block check (M01-M20). Run 2: the final tree (M16 with a corrected pattern, M21-M23).
+# M09 no longer applies to the fixed code; M09b is its equivalent. M12 changes only timing,
+# which no functional test can see; dudect covers it (stanza position |t| = 0.83).
+
+## Run 1
+baseline: pass (108 s)
+M01 killed (15 s)                block seal not checked at all
+M02 killed (15 s)                only the SHA-2 half of the block seal is compared
+M03 killed (14 s)                `last` flag left out of every seal (truncation undetectable)
+M04 killed (29 s)                block index left out of every seal (reordering undetectable)
+M05 killed (29 s)                empty trailing block accepted
+M06 killed (29 s)                header not bound into the data keys (both sides)
+M07 killed (30 s)                signed file with short data accepted (signature length unchecked)
+M08 killed (16 s)                signature verification result ignored
+M09 NOT APPLIED (pattern not found once) unsigned file accepted when a sender is required
+M10 killed (30 s)                only ML-DSA verified (SLH-DSA ignored)
+M11 killed (32 s)                RSA fallback fixed (all zero) instead of random
+M12 SURVIVED (114 s)             stanza loop stops at the first match (timing reveals position)
+M13 killed (44 s)                KDF drops the SHA-3 half
+M14 killed (69 s)                every block marked last on both sides
+M15 killed (22 s)                stanza seal not checked (first stanza always used)
+M16 NOT APPLIED (pattern not found once) recipient public key left out of the wrap transcript (both sides)
+M09b killed (18 s)                unsigned file accepted when a sender is required (fixed code)
+M17 killed (38 s)                RW-AUDIT-03 undone: find_key trusts a single format 3 key
+M18 killed (177 s)               RW-AUDIT-05 undone: public key sanity checks skipped
+M19 killed (34 s)                RW-AUDIT-04 undone: only control characters refused in names
+M20 killed (109 s)               RW-AUDIT-02 undone: FFI shrinks without wiping
+total 972 s
+
+## Run 2 (final tree)
+baseline: pass (216 s)
+M16 killed (73 s)                recipient public key left out of the wrap transcript (both sides)
+M21 killed (151 s)               unsigned-file refusal trusts the unauthenticated `signed` byte
+M22 killed (99 s)                decrypt_verified (in memory) streams to the output before checking
+M23 killed (25 s)                decrypt_verified (temporary file) streams to the output before checking
+total 565 s
