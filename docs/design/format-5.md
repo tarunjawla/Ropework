@@ -1,9 +1,14 @@
 # Proposal: file format 5
 
 **Status: proposal for review. Nothing here is implemented.** Ropework still writes format
-4 (SPEC.md). This page explains what format 5 would change and why, specifies it in enough
-detail to review and to model, and lists what is still open. It needs an independent attack
-on the design before any code is written.
+4 (SPEC.md). This page explains what format 5 would change and why, and specifies it in
+enough detail to review and to model.
+
+This is the second draft. The first used a tag on every block for each recipient. An
+independent review ([audit/FORMAT5_DESIGN_REVIEW.md](../../audit/FORMAT5_DESIGN_REVIEW.md))
+showed that anyone holding a recipient's private key could forge those tags as the sender
+(finding F5-01). This draft uses **signed segments** instead, and takes up the review's
+other findings. Section 9 lists how each one is handled.
 
 ## 1. Why a new format
 
@@ -12,11 +17,10 @@ Two problems need a format change. Neither can be fixed in format 4.
 **Sender proof arrives too late for streams (audit finding RW-AUDIT-01).** In format 4, a
 signed file's signature is at the end of its data. The seals on each block don't identify
 the sender: every recipient knows the file key, and so does anyone who encrypts a file to
-you. So a reader that streams, such as `ropework decrypt … --from ana.pub --out - | tar -x`,
-only learns who sent the data after it has all been written. Format 4 readers now hold the
-data until the signature checks out (the command-line tool, the C library and Python, and
-a verified decrypt function in the Rust library). That works, but it costs disk or memory
-equal to the file, and the reader can't act on data as it arrives.
+you. Format 4 readers that require a sender now hold all the data until the signature
+checks out. That covers the command-line tool, the C library, Python and
+`decrypt_verified`. It is safe, but it costs disk or memory equal to the file, and nothing
+can be acted on until the end.
 
 **NTRU Prime doesn't match its specification.** `sntrup-kem` 0.1.0-rc.0 reduces mod q
 wrongly, so about 15% of keys and ciphertexts differ from the round 3 specification
@@ -25,48 +29,43 @@ wrongly, so about 15% of keys and ciphertexts differ from the round 3 specificat
 would not open about one in seven format 3 and 4 files. So the fix has to come with a new
 format version, while format 3 and 4 files keep being opened with the current library.
 
-Format 5 also removes a known limit of format 4 for signed files: recipients can no longer
-change a file for each other, even block by block, as it streams.
-
 ## 2. Goals and non-goals
 
 Goals:
 
-1. **Streaming sender proof.** A reader that requires a sender releases each block only
-   after checking that the sender made it, for this recipient, in this file, at this
-   position. The sender still streams: they don't need to know the whole input before
-   writing the header.
-2. **Nothing gets weaker than format 4.** Every confidentiality, integrity and sender
-   claim of format 4 still holds under the same breaks. In particular, sender proof still
-   survives all four KEMs being broken once the whole file has been read.
-3. **Spec-compliant NTRU Prime**, checked by the second implementation
+1. **Sender proof before release, in bounded memory.** A reader that requires a sender
+   holds at most one segment, 16 MiB, before checking that the sender signed it.
+2. **Sender proof never depends on the recipient's key or on any KEM**, as in format 4.
+   Stealing a recipient's private key, or breaking all four KEMs, must not let anyone make
+   that recipient accept data as someone else's.
+3. **Nothing gets weaker than format 4.** Every confidentiality, integrity and sender
+   claim of format 4 still holds under the same breaks.
+4. **Spec-compliant NTRU Prime**, checked by the second implementation
    (`tools/check_ntru.py`).
-4. Unsigned files cost the same as in format 4.
+5. Unsigned files and small signed files cost the same as in format 4.
 
 Non-goals: forward secrecy, deniability, hiding the number of recipients or the file
 size, and detecting replay. Format 4's limits on these are unchanged (SPEC section 10).
 
 ## 3. The idea
 
-1. **The sender signs the header before any data.** The header holds only the stanzas,
-   never the data, so it is known before the first block. The header signature is
-   encrypted, as the first bytes of the data, so the file still doesn't reveal its sender
-   to anyone but its recipients.
-2. **Each block carries a short tag for each recipient.** A recipient's stanza already
-   holds four KEM secrets that only the sender and that recipient know. From them, derive
-   two tag keys. Each block then carries, for each recipient, an HMAC-SHA-512 tag and an
-   HMAC-SHA3-256 tag over the block's position, last-block flag and digest.
-3. **The reader checks the header signature, then each block's tag for its own stanza, and
-   releases each block once it passes.** The signature at the end stays, as in format 4.
+The sender splits the data into **segments** of `SEGMENT` = 16 MiB, and signs each one,
+with both signature schemes, as soon as it is complete. The signature covers the header,
+the sender's public key, the segment's position, whether it is the last segment, and its
+content. It goes into the encrypted data straight after the segment.
 
-Why another recipient, or anyone else, can't forge Ben's tags: Ana's signature covers the
-whole header, so Ben's stanza can't be changed or swapped. Only someone who made the stanza
-or can open it knows its tag keys: the sender and Ben. Ben can forge tags for himself, but
-he is the reader, so that gains him nothing.
+A reader that requires a sender decrypts one segment, checks both of its signatures, and
+only then releases it. So:
 
-Saltpack's encryption format uses per-recipient tags on every payload packet in the same
-way. There, the sender's long-term key takes part in a Diffie-Hellman exchange with each
-recipient. KEMs don't authenticate the sender, so Ropework signs the header instead.
+- **The sender needs 16 MiB of buffer, not the whole input.** Pipes such as
+  `tar -cz photos | ropework encrypt - --to ben.pub --from ana.key` keep working.
+- **The reader needs 16 MiB of buffer, not the whole file**, and can act on each segment
+  as soon as it is checked.
+- **Sender proof rests only on the signatures and the hashes**, exactly as in format 4. A
+  thief with Ben's private key can open files sent to Ben, as in format 4, but can't make
+  Ben accept a single byte as Ana's.
+- **No per-recipient overhead, and no change to the blocks or their seals.** A signed
+  file smaller than 16 MiB is the same size as in format 4: one signature.
 
 ## 4. Specification draft
 
@@ -78,222 +77,213 @@ Sections not mentioned are as in SPEC.md for format 4.
 PREFIX     = "ROPEWORK" || 0x00 0x05        (version 5)
 WRAP_KEY   = "Ropework format 5: wrap file key"   (32 bytes of ASCII)
 DATA_KEY   = "Ropework format 5: file data key"
-TAG_KEY    = "Ropework format 5: block tag key"
-HEAD_LABEL = "Ropework format 5 head signature"
-SIGN_LABEL = "Ropework format 5 file signature"
-TAG        = 32                             (one recipient's tag on one block)
+SEG_LABEL  = "Ropework format 5 signed segment"
+SEGMENT    = 16777216                       (16 MiB of file contents per segment)
 ```
 
 `BLOCK`, `SEAL`, `STANZA`, `SIGNATURE` and `MAX` are unchanged. Each label is exactly 32
-bytes, so every HMAC key is still 32 bytes.
+bytes. A unit test must check that every label in the code is distinct and 32 bytes long.
 
 ### 4.2 Algorithms
 
 As in format 4, except that KEM 4 is Streamlined NTRU Prime sntrup1277 **exactly as in the
 round 3 specification**: keys and ciphertexts must match `tools/check_ntru.py`. See
-section 7 for keys made with the current library.
+section 7.
 
-### 4.3 Stanzas and header
+### 4.3 Stanzas, header and blocks
 
-As in format 4 sections 5 and 6, with the format 5 labels. The header is
+As in format 4 sections 5 to 7, with the format 5 labels:
 
 ```
 header = PREFIX || u8(signed) || u8(n) || stanza_1 || ... || stanza_n
+file   = header || C_0 || S_0 || C_1 || S_1 || ...
 ```
 
-### 4.4 Tag keys
+The blocks and their 64-byte seals are exactly as in format 4: HMACs over the whole block,
+keyed with data keys derived from the file key and the whole header.
 
-Only for signed files. For the recipient of stanza `r`, with its KEM secrets `s`, its
-ciphertexts `c` and its public key `pk`:
+### 4.4 Segments
 
-```
-h          = SHA-512(header) || SHA3-512(header)                          (128 bytes)
-a1, a2, _, _ = KDF(TAG_KEY, s, PREFIX || c || pk || h)
-```
+The file contents `M` are split into segments `M_0, M_1, ..., M_k` of `SEGMENT` bytes each,
+except the last, which holds what remains. The last segment is empty only if `M` is empty,
+in which case there is one empty segment. So there are `max(1, ceil(|M| / SEGMENT))`
+segments. If `|M|` is a non-zero multiple of `SEGMENT`, the last segment is full.
 
-`h` binds the tag keys to this whole file, so a stanza copied into another file gets
-different keys. It is computed once per file, so the cost doesn't grow with the square of
-the number of recipients, as hashing the whole header per recipient would.
-
-### 4.5 The header signature
+For segment `j`, with `last` = 1 for the final segment and 0 otherwise, and the sender's
+public key `pk_A` (SPEC section 4):
 
 ```
-Z     = header || pk_A
-hsum  = HEAD_LABEL || SHA-512(Z) || SHA3-512(Z)                           (160 bytes)
-hsig  = ML-DSA-87.Sign(hsum) || SLH-DSA.Sign(hsum)                        (SIGNATURE bytes)
+G_j    = header || pk_A || u64(j) || u8(last) || M_j
+ssum_j = SEG_LABEL || SHA-512(G_j) || SHA3-512(G_j)                     (160 bytes)
+sig_j  = ML-DSA-87.Sign(ssum_j) || SLH-DSA.Sign(ssum_j)                 (SIGNATURE bytes)
 ```
 
-`pk_A` is the sender's public key (section 4 of SPEC.md). Both signatures use pure mode
-with an empty context, hedged, as in format 4.
+Both signatures use pure mode with an empty context, hedged, as in format 4.
 
-### 4.6 Data and blocks
+`header || pk_A` is the same for every segment. An implementation hashes it once and
+copies the two hash states for each segment, so the cost doesn't grow with the header's
+size times the number of segments.
 
-The data is
-
-```
-D = hsig || M || sig      if signed
-D = M                     otherwise
-```
-
-where `sig` is the end signature of section 4.7. `D` is split into blocks and encrypted
-and sealed as in format 4 section 7, except that both the seal and the tags are computed
-over a digest of the block:
+### 4.5 The data
 
 ```
-x_i     = u64(i) || u8(last) || C_i
-d_i     = SHA-512(x_i) || SHA3-512(x_i)                                   (128 bytes)
-S_i     = HMAC-SHA-512(k3, d_i)[..32] || HMAC-SHA3-256(k4, d_i)
-T_i,r   = HMAC-SHA-512(a1_r, d_i)[..16] || HMAC-SHA3-256(a2_r, d_i)[..16]  (TAG bytes)
+D = M_0 || sig_0 || M_1 || sig_1 || ... || M_k || sig_k      if signed
+D = M                                                       otherwise
 ```
 
-A signed file's block is `C_i || S_i || T_i,1 || ... || T_i,n`, with tags in stanza order.
-An unsigned file's block is `C_i || S_i`, as in format 4.
+`D` is encrypted and sealed in blocks as in format 4 section 7. Segments and blocks are
+independent: a segment may start and end anywhere inside a block.
 
-Hashing each block once into `d_i`, then MACing the 128-byte digest, costs two hash passes
-over the block, as format 4's two seal HMACs already do. Without it, each block would need
-two HMAC passes per recipient: with 255 recipients, about 33 MB of hashing per 64 KiB
-block.
+Every segment but the last takes exactly `SEGMENT + SIGNATURE` bytes of `D`, so the reader
+always knows where each signature is. The last segment is whatever remains: at least
+`SIGNATURE` bytes, and more than that unless `j` = 0.
 
-### 4.7 The end signature
+### 4.6 Writing
 
-As in format 4 section 8, with the format 5 `SIGN_LABEL`:
+The sender keeps one segment in a buffer. When the buffer is full, it reads ahead to see
+whether more input follows, which decides `last`, then signs the segment and writes the
+segment and its signature. Signing a segment can overlap with encrypting the next one.
 
-```
-X       = header || pk_A || M
-summary = SIGN_LABEL || SHA-512(X) || SHA3-512(X)
-sig     = ML-DSA-87.Sign(summary) || SLH-DSA.Sign(summary)
-```
+### 4.7 Reading
 
-### 4.8 Decrypting
+1. Check the prefix and fields, and recover `F` from the stanzas, as in format 4.
+2. Derive the data keys.
+3. **If the reader requires sender `A` and `signed` is 0:** read block 0 and check its
+   seal. If the seal holds, refuse the file as not from `A`. If not, refuse it as damaged.
+   Release nothing either way. The `signed` byte is only authenticated through the data
+   keys, so this check must come after block 0's seal.
+4. Check each block's seal before decrypting it, as in format 4.
+5. If `signed` is 1 and the reader requires sender `A`, collect each segment and its
+   signature from the decrypted data:
+   - A segment is **not** the last if `SEGMENT + SIGNATURE` bytes of it have been read
+     and more data follows, in this block or in a later one. The block layer's `last`
+     flag shows whether the data ends there.
+   - Otherwise it is the last. Refuse the file if it is shorter than `SIGNATURE` bytes,
+     or if it is empty with `j` > 0.
+   - Check both signatures on `ssum_j`, built with `A`'s public key and the `last` value
+     found above. Refuse the file if either fails.
+6. **What is released, and when.**
+   - **By default, nothing is released until the last segment has been checked**, as
+     format 4 readers do now. The held data can be up to the whole file, in a temporary
+     file.
+   - **Streaming, only if the caller asks for it** (`--stream` on the command line, or a
+     streaming function in the library): release each segment as soon as its signatures
+     verify. Every released byte is then `A`'s, in order, at the right position. But the
+     stream may stop at a segment boundary, if the file was cut short. The reader must
+     treat a missing last segment as a failure of the whole stream, and tell the caller
+     so.
+   - **Only format 5 signed files may be streamed this way.** For format 3 and 4 files
+     with a required sender, a reader holds everything until the end signature passes,
+     even if streaming was requested. Otherwise an attacker could choose the older format
+     to get the behaviour of finding RW-AUDIT-01 back.
+7. If `signed` is 1 and no sender is required, the reader checks the seals, removes the
+   signatures from the output, and reports that the file is signed but the sender wasn't
+   checked.
 
-1. Check the prefix and fields, and recover `F` from the stanzas, as in format 4. Remember
-   `r`, the position of the stanza that opened.
-2. Derive the data keys. If `signed` is 1, compute `h` and the tag keys `a1`, `a2` for
-   stanza `r`.
-3. If the reader requires sender `A` and `signed` is 0, reject the file now, before
-   reading any block.
-4. For each block, compute `d_i`, check the seal `S_i` in constant time, and if `signed` is
-   1 check the tag `T_i,r` in constant time, all before decrypting it. Ignore the other
-   recipients' tags.
-5. Block 0 starts with `hsig`. If a sender is required, check both signatures in `hsig`
-   on `Z = header || pk_A` before releasing any data. Reject the file if either fails.
-6. **Streaming:** once steps 4 and 5 pass for a block, its data may be released. Every
-   released byte then came from `A`, for this recipient, in order, unless the breaks in
-   section 5 have happened. The reader can't know the data is complete until the last
-   block passes, and must treat a missing last block as a failure.
-7. At the end, check the end signature as in format 4. A reader that writes to a file
-   checks it before keeping the file, as now. A streaming reader reports a failure, which
-   only happens if all four KEMs are broken (section 5) or the sender is faulty.
-
-A reader that doesn't require a sender may still check `T_i,r`. That shows the block came
-from whoever made stanza `r`, which is anyone who can encrypt to the recipient.
-
-### 4.9 Sizes and speed
+### 4.8 Sizes and speed
 
 | | Format 4 | Format 5 |
 |---|---|---|
 | Unsigned file | header + 64 bytes per block | the same |
-| Signed file, extra | 34,419 bytes (end signature) | 68,838 bytes (header and end signatures) |
-| Signed file, per block | 64 bytes | 64 + 32 per recipient: +0.05% for one, +12.5% for 255 |
-| Signing time | about 0.15 s | about 0.3 s (two signatures) |
-| Hashing per block, sender | two passes | two passes, plus two tiny HMACs per recipient |
+| Signed file under 16 MiB | one signature, 34,419 bytes | the same |
+| Signed file, per 16 MiB | — | one signature, +0.21% |
+| Reader's buffer with a required sender | the whole file | one segment, 16 MiB (or the whole file by default; streaming is opt-in) |
+| Sender's buffer | none | one segment, 16 MiB |
+| Signing time | about 0.15 s per file | about 0.15 s per 16 MiB segment |
+
+Signing is the cost to watch. One core signs about 100 MiB/s of segments, while it
+encrypts at about 490 MB/s. So a large signed file on one core encrypts at about 100 MiB/s.
+Segments are independent, so they can be signed on other cores while encryption goes on.
+Unsigned files are unaffected.
 
 ## 5. Security argument (sketch)
 
-This is a sketch to review. The full argument would go in docs/proof.md.
+**Claim (segment sender proof).** If a recipient `R` releases segment `j` as coming from
+`A`, with flag `last`, in a file with header `H`, then `A` signed exactly that segment, at
+that position, with that flag, for header `H`, unless both signature schemes are broken, or
+both hash families are. This holds even if `R`'s private key has been stolen, and whatever
+happens to the KEMs.
 
-**Claim (streaming sender proof).** If recipient `R` releases a block as coming from `A` in
-file header `H`, at position `i`, with flag `last`, then `A` made exactly that block for
-`R` in a file with header `H`, unless (a) both signature schemes are broken, (b) all four
-KEMs are broken, or (c) both hash families are broken. The attacker may know the file key:
-another recipient of the same file may be the attacker.
+Argument. `R` checks both signatures on `ssum_j`, which `R` computes from `H`, `pk_A`, `j`,
+`last` and the segment it received. If `A` never signed a `G_j` with that summary, then
+either:
 
-Argument, by the cases a forger could use:
+- **The summary is new.** Then the attacker forged signatures on a new message for both
+  schemes. The unbroken scheme allows this with probability at most its forgery
+  advantage.
+- **Two different `G_j` give the same summary.** That is a collision in SHA-512 and
+  SHA3-512 at once, which needs both hash families broken.
 
-1. **A header `A` never signed.** Then the attacker forged `hsig`: both signatures on a new
-   `hsum`, or a second `Z` with the same `hsum`, which is a collision in SHA-512 and
-   SHA3-512 at once. Each needs one family or scheme broken on both sides: (a), or (c).
-2. **A header `A` signed, and a block `A` never tagged for `R`.** `R`'s stanza is in `H`, so
-   it is the stanza `A` made. The attacker needs `T_i,r` on a new `d_i`, or a second block
-   with the same `d_i`.
-   - New `d_i`: both halves of the tag must be right. A half is an HMAC with a key the
-     attacker doesn't know unless they recovered `a1` (or `a2`). By the combiner argument
-     (docs/proof.md section 3, and the Tamarin lemma `file_key_secret`), the tag keys stay
-     secret unless all four KEMs or both hash families are broken. With the key secret, a
-     16-byte half is forged with probability 2^-128 per try. A broken hash family is
-     assumed to give the attacker that family's half (section 2 of the proof), so they
-     still need the other half: (b) or (c).
-   - Same `d_i`: a collision in SHA-512 and SHA3-512 at once: (c).
+So, for `q_S` released segments, `Adv_segment <= Adv_sig + Adv_collision`, with the
+signature and hash being the unbroken ones, exactly as format 4's sender bound
+(docs/proof.md section 4). Neither term involves a KEM or `R`'s private key.
 
-So `Adv_stream_sender <= Adv_sig + Adv_collision + n * Adv_KEM_i + q_D / 2^128 + (hash
-terms)`, where `Adv_sig` is for the unbroken signature scheme and `Adv_KEM_i` for any one
-unbroken KEM, with a hybrid over recipients as in the secrecy proof.
+**What the bindings give.**
+- `u64(j)`: segments can't be reordered, dropped from the middle or repeated.
+- `u8(last)`: the end of the file can't be moved, so a truncated file never passes as
+  complete. It can still release a genuine prefix of whole segments when streaming (section
+  4.7, step 6).
+- `header`: segments can't be moved to another file. The header holds every stanza, so a
+  segment is tied to these recipients, as format 4's signature is.
+- `pk_A`: a signature can't be moved to another sender's key.
 
-**What the end signature adds.** It doesn't depend on the KEMs, so once the last block
-is checked, sender proof survives (b), all four KEMs broken, exactly as format 4. Streaming
-readers have the stronger guarantee only at the end.
-
-**Tag length.** Each half is 16 bytes. Tags are checked online, one try per decryption
-attempt, so a forger without the key needs about 2^128 tries per half. Grover's algorithm
-doesn't help with online tries. Recovering the key is as hard as for the 32-byte keys. A
-shorter tag keeps a 255-recipient file at +12.5% rather than +25%.
-
-**Hashing blocks first.** Format 4 seals are HMACs over the whole block, which needs only
-pseudorandomness from HMAC. Format 5 seals and tags MAC a digest, which also needs the
-digest to be collision resistant. `d_i` concatenates SHA-512 and SHA3-512, so a collision
-needs both families broken, the same condition as everywhere else in Ropework. Against a
-quantum attacker, collision search on 512-bit outputs costs about 2^170 (Brassard, Høyer
-and Tapp).
+**Secrecy and integrity** are exactly as in format 4. Stanzas, data keys, encryption and
+seals don't change, and the segment signatures are inside the encrypted data. So outsiders
+still can't tell who sent a file.
 
 ### 5.1 What survives which breaks
 
-For "a released block is the sender's":
+For "every released byte is the sender's":
 
-| Broken | Format 4, streaming | Format 4, buffered | Format 5, streaming | Format 5, at the end |
-|---|---|---|---|---|
-| Nothing | Not checked until the end | Survives | Survives | Survives |
-| Any one algorithm | Not checked until the end | Survives | Survives | Survives |
-| Both signature schemes (or ML-DSA with SHA-2, or SLH-DSA with SHA-3) | Fatal | Fatal | Fatal | Fatal |
-| All four KEMs | Not checked until the end | Survives | **Fatal** | Survives |
-| SHA-2 and SHA-3 | Fatal | Fatal | Fatal | Fatal |
+| Broken | Format 4, buffered | First draft (tags), streaming | Format 5, streaming |
+|---|---|---|---|
+| Nothing, or any one algorithm | Survives | Survives | Survives |
+| Recipient's private key stolen or shared | Survives | **Fatal** (F5-01) | Survives |
+| All four KEMs | Survives | **Fatal** | Survives |
+| Both signature schemes (or ML-DSA with SHA-2, or SLH-DSA with SHA-3) | Fatal | Fatal | Fatal |
+| SHA-2 and SHA-3 | Fatal | Fatal | Fatal |
 
-Format 5 never does worse than format 4: in a stream, format 4 had no sender check at all
-before the end.
+Format 5 streaming matches format 4 buffered in every row, and holds 16 MiB instead of the
+whole file.
 
 ## 6. Tamarin model
 
-[`proofs/format5_sender.spthy`](../../proofs/format5_sender.spthy) models the streaming
-sender check: a signed header, Ben's tag keys from his stanza, and blocks tagged on
-request. The attacker knows the file key and every data key, so the shared seals and the
-encryption give no help and are left out.
+[`proofs/format5_sender.spthy`](../../proofs/format5_sender.spthy) models signed segments.
+The attacker may steal Ben's private key at any time, so can open the file and make valid
+seals, may break either signature scheme, and chooses every segment Ana signs: content,
+position and flag. The header has the real layout: stanzas, not the recipients' public
+keys.
 
 | Lemma | What it shows | Result |
 |---|---|---|
-| `block_accepted` | The model works: an honest block is accepted, with nothing broken | Verified (17 steps) |
-| `both_signatures_broken_allow_forgery` | Breaking both signature schemes is fatal, as it should be | Verified (20 steps) |
-| `all_four_kems_broken_allow_forgery` | Breaking all four KEMs is fatal while streaming, as it should be | Verified (30 steps) |
-| `both_hashes_broken_allow_forgery` | Breaking SHA-2 and SHA-3 is fatal, as it should be | Verified (16 steps) |
-| `tag_keys_secret` | Ben's tag keys stay secret unless all four KEMs, or both hash families, are broken | Verified (206 steps) |
-| `block_authentic` | **Every block Ben accepts as Ana's was tagged by Ana, for Ben, in that file, unless both signature schemes, all four KEMs or both hash families are broken** | Verified (790 steps) |
+| `segment_released` | The model works: an honest segment is released, with nothing broken or stolen | Verified (9 steps) |
+| `stolen_key_opens_the_file` | A stolen recipient key really gives the attacker the file key | Verified (7 steps) |
+| `both_signatures_broken_allow_forgery` | Breaking both signature schemes is fatal, as it should be | Verified (11 steps) |
+| `segment_authentic` | **Every segment Ben releases as Ana's was signed by Ana for that header, position, flag and content, unless both signature schemes are broken, even if Ben's key is stolen** | Verified (18 steps) |
 
-Tamarin 1.12.0 proves all six in about 150 seconds:
+Tamarin 1.12.0 proves all four in about a second:
 
 ```bash
 tools/check_proofs.sh proofs/format5_sender.spthy
 ```
 
-The three "fatal" lemmas show the attacker in the model is strong enough to win when the
-design says it should. Two weakened versions of the model check that `block_authentic`
-depends on the right things. Both are falsified, with a forged block found:
+Four weakened versions check that `segment_authentic` depends on each part of what is
+signed. Each one is falsified, with a forged segment found:
 
-- Ben doesn't check the header signatures: forged in 15 steps.
-- The tag keys come from the header alone, not the stanza's KEM secrets: forged in 20
-  steps.
+| Weakened version | Attack found |
+|---|---|
+| The signature leaves out the header | A segment moved to another file (7 steps) |
+| The signature leaves out the position | A segment moved to another position (8 steps) |
+| The signature leaves out the last-segment flag | A segment passed off as the last, or as not the last (8 steps) |
+| The reader checks only the ML-DSA signature | A forgery after breaking ML-DSA alone (9 steps) |
 
-Not modelled: the hash of the header (Ana signs the header itself), the block digest `d_i`
-(tags are over the block itself), truncation of the tags, several stanzas, and the end
-signature. A collision in both SHA-512 and SHA3-512 is the only way around the first two,
-and needs both hash families broken.
+Not modelled:
+- **The hashes in the summary.** Ana signs `G_j` itself. A second `G_j` with the same
+  summary needs both hash families broken.
+- **The four-KEM combiner.** It is one term here; `combiner.spthy` models it. The sender
+  claim doesn't use it.
+- **Several recipients**, the `signed` byte, and the block layer. Section 4.7 step 3
+  handles the `signed` byte. The blocks are format 4's.
 
 ## 7. Moving to a compliant NTRU Prime
 
@@ -303,44 +293,94 @@ format 3 and 4 files. Format 5 uses a version with the constants fixed. As of 20
 newer release. Until there is, the options are to wait, or to carry a patched copy of the
 crate (three constants) in the repository, checked by `tools/check_ntru.py` in CI.
 
-**Keys.** About 15% of NTRU Prime public keys made by the current library are encoded
-differently from the specification. A compliant library encapsulating to one of them would
-produce ciphertexts its owner can't open. The sender can't tell from the public key, but
-the owner can, with the private key (`check_key` in `tools/check_ntru.py` does this).
-
-So:
+**Keys.** About 15% of NTRU Prime keys made by the current library don't match the
+specification. A compliant library encapsulating to one of them would produce ciphertexts
+its owner can't open. The sender can't tell from the public key, but the owner can, with
+the private key. So:
 
 - **Key cards get version 5** (`"ROPEWPUB" || 0x00 0x05`), meaning "this key's NTRU Prime
   part matches the specification".
-- `ropework key upgrade` checks the private key. If it matches, it re-signs the same key
-  as a version 5 card. If not, about one key in seven, it says the key must be rotated,
-  using the existing rotation and revocation (SPEC section 4.2).
-- Senders write format 5 only if every recipient's card is version 5, and format 4
-  otherwise. Ropework says why when it falls back.
+- `ropework key upgrade` checks the **whole** NTRU Prime secret key against the
+  specification: recompute every derived field (`f`, `1/g`, the stored public key and
+  its hash) and compare, then round-trip an encapsulation with the fixed library. If all
+  of that passes, it re-signs the same key as a version 5 card. If not, about one key in
+  seven, it says the key must be rotated, using the existing rotation and revocation
+  (SPEC section 4.2).
+- **Senders write format 5 if every recipient's card is version 5.** Otherwise they fall
+  back to format 4, warn, and name the card that caused it. They prefer the newest card
+  for each key. A `--format 5` option refuses to fall back.
 - Private key files keep their format. The NTRU Prime part is the full secret key, which
   includes the public key, so nothing about decryption changes.
 
-## 8. Open questions for review
+**Why fall back, rather than mark NTRU Prime per stanza.** The review suggested a flag in
+each stanza saying which NTRU Prime encoding it uses, so that one stale card doesn't move a
+whole file back to format 4 (F5-04). With signed segments, falling back to format 4 no
+longer costs any sender proof. Section 4.7 step 6 means the file is held until the end
+rather than streamed, which costs memory, not security. A per-stanza flag would instead
+carry the non-compliant NTRU Prime into the new format for good, with one more combination
+to test. The fallback is the smaller risk.
 
-1. Is the header signature in block 0 the right place, or should it be its own encrypted
-   record between the header and the blocks?
-2. 16-byte tag halves: enough, or keep 32-byte halves at +25% for 255 recipients?
-3. MACing a digest instead of the whole block (section 5): accept the added
-   collision-resistance assumption, or keep format 4's seals over the whole block and pay
-   for per-recipient tags another way?
-4. Should a reader that doesn't require a sender still check its tag, and say so?
-5. Should the command-line tool stream with `--from --out -` by default in format 5, given
-   that "all four KEMs broken" only shows up at the end?
-6. Mixed recipient sets fall back to format 4. Is that acceptable, or should format 5 allow
-   per-recipient NTRU Prime versions?
+**One key under two libraries.** After `key upgrade`, the same NTRU Prime key is used by
+the old library for format 3 and 4 files and by the fixed one for format 5. Anyone can send
+a format 4 file, so attacker-chosen ciphertexts reach both libraries' decapsulation.
+A reaction attack that recovered the NTRU Prime key would count as that one KEM broken for
+the key's files, not as a file opened, because the combiner needs all four. Both libraries
+need implicit-rejection and error-uniformity tests. Old-library decapsulation should be
+retired for version 5 keys once format 4 traffic stops.
 
-## 9. Plan
+## 8. Alternatives considered
 
-1. Review this proposal, then have the audit session attack it, before any code.
-2. Write the full argument into docs/proof.md and finish the Tamarin model, including
-   several stanzas.
+**Per-recipient tags on every block (the first draft).** The sender signs the header at
+the start, and every block carries a short MAC for each recipient, keyed from that
+recipient's stanza. It released data every 64 KiB, but:
+- whoever holds a recipient's private key can compute that recipient's tag keys, and so
+  forge any sender's stream to them, with nothing broken (F5-01, shown in Tamarin);
+- it added 32 bytes per recipient per block, up to 12.5%;
+- it needed a hash-then-MAC change to the seals, a new assumption (T5-1).
+
+**A commitment to all the data in the header.** The sender hashes every block and signs
+the list up front. Readers can stream, but the sender needs the whole input before writing
+the header, which breaks pipes.
+
+**A signature on every block.** The two signatures take 34,419 bytes and about 0.15 s to
+make. At 64 KiB per block, that would add 52% to the size and limit signed files to under
+1 MB/s. Signed segments are the same idea at a size where the cost is 0.21%.
+
+## 9. How the review's findings are handled
+
+| Finding | Handling in this draft |
+|---|---|
+| F5-01 Key-compromise impersonation (High) | Gone: tags replaced by signed segments. Sender proof doesn't use any recipient secret (section 5, model lemma `segment_authentic` with key theft) |
+| F5-02 Step 3 trusts an unauthenticated byte | Section 4.7 step 3 checks block 0's seal first, as format 4 now does |
+| F5-03 Downgrade by the file | Section 4.7 step 6: only format 5 signed files may be streamed. A test vector is needed: a format 4 file changed by a co-recipient, given to a streaming reader, must release nothing |
+| F5-04 One stale card downgrades every recipient | Loud fallback, newest card preferred, `--format 5` to refuse. The fallback costs streaming, not sender proof (section 7) |
+| F5-05 Truncation releases a genuine prefix | Streaming is opt-in; holding everything is the default. Documented in section 4.7 step 6 |
+| F5-06 Model gaps | The new model has key theft, the real header layout and position and flag binding. Several stanzas and the `signed` byte are still not modelled (section 6) |
+| F5-07 Model's header named the recipient | The model now uses the real layout |
+| T5-1 Hash-then-MAC | Gone: seals are unchanged from format 4 |
+| T5-2 One NTRU Prime key under two libraries | Section 7 |
+| T5-3 `check_key` coverage | Section 7: the whole secret key is checked, plus a round trip |
+| T5-4 Header-level non-repudiation | A recipient can show a single signed segment, with the header, to others. Format 4 already reveals more with its whole-file signature. Deniability stays a non-goal |
+| T5-5 Label registry | Section 4.1: a test that every label is distinct and 32 bytes long |
+| T5-6 Tag length | Gone: no tags |
+
+## 10. Open questions
+
+1. Is 16 MiB the right segment size? Larger means less signing overhead and fewer
+   signatures, and more buffering and latency. It could be a header field, but a fixed
+   size is simpler and leaves nothing to choose.
+2. Should signing run on several cores by default, so large signed files aren't limited
+   to about 100 MiB/s?
+3. Should `--stream` also be allowed when writing to a file, or only to a pipe?
+
+## 11. Plan
+
+1. Review this draft: a second adversarial pass on signed segments.
+2. Write the full argument into docs/proof.md, and extend the model to several stanzas and
+   the `signed` byte.
 3. Implement behind the format version: readers open 3, 4 and 5; writers write 5 when every
-   recipient allows it.
-4. Add format 5 test vectors and extend `tools/check_spec.py` to reproduce them.
+   recipient allows it. Add `--stream` and `--format`.
+4. Add format 5 test vectors, including the downgrade vector of F5-03, and extend
+   `tools/check_spec.py` to reproduce them.
 5. Key card version 5 and `ropework key upgrade`.
 6. Switch NTRU Prime once a fixed library exists, or carry the patched copy.
