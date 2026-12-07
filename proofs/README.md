@@ -35,16 +35,17 @@ model lets the attacker break those KEMs separately at any time, so every such
 combination is covered: the proof allows any set of KEMs to be broken alongside one hash
 family.
 
-## Proposed format 5: checking the sender while streaming
+## Proposed format 5: signed segments
 
 [`format5_sender.spthy`](format5_sender.spthy) models a **proposal**, not the current
-format: a signed header plus a tag for each recipient on every block, so a reader can check
-the sender of each block before releasing it
-([docs/design/format-5.md](../docs/design/format-5.md)). All six of its lemmas are
-verified in about 150 seconds. The main one, `block_authentic`, says every block Ben
-accepts as Ana's was tagged by Ana, for Ben, in that file, unless both signature schemes,
-all four KEMs or both hash families are broken, even if the attacker knows the file key.
-It isn't run in CI until format 5 is adopted.
+format: the sender signs every 16 MiB segment of the data, so a reader can check the sender
+of each segment before releasing it ([docs/design/format-5.md](../docs/design/format-5.md)).
+All four of its lemmas are verified in about a second. The main one, `segment_authentic`,
+says every segment Ben releases as Ana's was signed by Ana for that file, position, flag
+and content, unless both signature schemes are broken. It holds even if Ben's private key
+has been stolen, which a first draft with per-recipient tags did not survive (finding F5-01
+in [audit/FORMAT5_DESIGN_REVIEW.md](../audit/FORMAT5_DESIGN_REVIEW.md)). The model isn't
+run in CI until format 5 is adopted.
 
 ## What it doesn't show
 
