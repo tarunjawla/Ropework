@@ -12,6 +12,7 @@ generated on the fly or are throwaway fixtures; no real keys or keychains are to
 | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) | The report: summary, assessment, coverage, results, remediation order |
 | [SECURITY_FINDINGS.md](SECURITY_FINDINGS.md) | Each finding with PoC, root cause, remediation, regression test |
 | [SECURITY_REMEDIATION.md](SECURITY_REMEDIATION.md) | What was fixed, how it was verified, what remains open |
+| [FORMAT5_DESIGN_REVIEW.md](FORMAT5_DESIGN_REVIEW.md) | Attack on the proposed format 5 design and its Tamarin model; model variants in `format5/` |
 | [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md) | What the code does, traced from source |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Assets, adversaries, goals, unverified assumptions |
 | [ATTACK_SURFACE.md](ATTACK_SURFACE.md) | Every input, what was done to it, result |
