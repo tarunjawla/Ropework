@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use ropework_core::{
-    Card, PluginLock, PublicKey, Reason, SecretKey, Status, decrypt_stream_any, encrypt_stream,
-    find_key, inspect, is_revocation, revoke,
+    Card, Hold, PluginLock, PublicKey, Reason, SecretKey, Status, decrypt_stream_any,
+    decrypt_verified_any, encrypt_stream, find_key, inspect, is_revocation, revoke,
 };
 use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
@@ -302,12 +302,20 @@ fn run(command: Command, passphrase_file: Option<&Path>) -> Result<()> {
                 .map(|path| read_secret_key(path, &passphrases))
                 .collect::<Result<Vec<_>>>()?;
             let keys: Vec<&SecretKey> = keys.iter().collect();
+            let sender = sender.as_ref().map(Card::key);
             let opened = save(&out, |output| {
-                Ok(decrypt_stream_any(
+                if sender.is_none() || !is_std(&out) {
+                    return Ok(decrypt_stream_any(&keys, sender, input, output)?);
+                }
+                // What reaches standard output can't be taken back, and a signature can only
+                // be checked at the end. Hold the data in a temporary file, which the system
+                // removes when it is closed, and pass it on only once the sender is checked.
+                Ok(decrypt_verified_any(
                     &keys,
-                    sender.as_ref().map(Card::key),
+                    sender,
                     input,
                     output,
+                    Hold::TemporaryFile,
                 )?)
             })?;
             say(&out, &format!("Decrypted: {}", shown(&out)));
@@ -642,8 +650,12 @@ fn keygen(
     refuse_to_replace(&secret_path)?;
     let now = dates::now();
     let expires = dates::parse_expiry(&expiry.expires, now)?;
-    if name.len() > ropework_core::MAX_NAME || name.chars().any(char::is_control) {
-        return Err("the name must be under 256 bytes, with no control characters".into());
+    if !Card::is_allowed_name(name) {
+        return Err(
+            "the name must be under 256 bytes, with no control characters, \
+                    invisible characters or text-direction marks"
+                .into(),
+        );
     }
 
     let key = SecretKey::generate()?;
@@ -793,7 +805,7 @@ fn save<T>(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<T>) -> Resu
         }
         let mut output = BufWriter::new(stdout.lock());
         let result = write(&mut output).map_err(|error| {
-            format!("{error}. Throw away what was written to standard output: it is incomplete")
+            format!("{error}. Throw away anything already written to standard output")
         })?;
         output.flush()?;
         return Ok(result);
