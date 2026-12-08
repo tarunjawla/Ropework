@@ -168,7 +168,9 @@ struct Expiry {
 }
 
 #[derive(clap::Args)]
-#[group(multiple = false)]
+// An explicit id: the default, "Lock", clashes with the group clap makes for the `lock`
+// command's own arguments.
+#[group(id = "protection", multiple = false)]
 struct Lock {
     /// Save the private key without a passphrase
     #[arg(long)]
@@ -845,4 +847,16 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 fn describe(path: &Path, problem: impl std::fmt::Display) -> Box<dyn Error> {
     format!("{}: {problem}", path.display()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    /// clap checks the command's definition (unique names, valid groups and so on) only in
+    /// debug builds, so CI runs this test without --release as well.
+    #[test]
+    fn the_command_definition_is_valid() {
+        super::Cli::command().debug_assert();
+    }
 }
